@@ -1,0 +1,639 @@
+const DEFAULT_APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwe5f4yuPK6p5iyffgn3m9N3VMN2QBfi51WEjyMUNqT5ryqMvBpLlMS8xidBzXD7CPQyg/exec';
+let APPS_SCRIPT_URL = localStorage.getItem('tenant_apps_script_url') || DEFAULT_APPS_SCRIPT_URL;
+let activeProperty = 'Property 1';
+let selectedTenantId = null;
+
+// Initial State (Populated automatically on load from your Google Sheet)
+let state = {
+  properties: {
+    'Property 1': []
+  },
+  contracts: [],
+  transactions: []
+};
+
+const fmtMoney = (n) => '₱' + Number(n || 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+function formatShortDate(val, mode = 'date') {
+  if (!val) return '';
+  const str = String(val).trim();
+
+  if (mode === 'month' && /^\d{4}-\d{2}$/.test(str)) return str;
+  if (mode === 'date' && /^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+
+  const parsed = new Date(str);
+  if (Number.isNaN(parsed.getTime())) {
+    return str.split('T')[0];
+  }
+
+  // Format in Asia/Manila (UTC+8) so UTC evening timestamps do not shift back a day
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Manila',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).formatToParts(parsed);
+
+  const map = Object.fromEntries(parts.map(p => [p.type, p.value]));
+  return mode === 'month'
+    ? `${map.year}-${map.month}`
+    : `${map.year}-${map.month}-${map.day}`;
+}
+
+function toInputDate(val) {
+  if (!val) return '';
+  const str = String(val).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+
+  // Handle MM/DD/YYYY (e.g., 12/11/2026)
+  const slashMatch = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (slashMatch) {
+    const [, mm, dd, yyyy] = slashMatch;
+    return `${yyyy}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}`;
+  }
+
+  return formatShortDate(str, 'date');
+}
+
+function initApp() {
+  updateConnectionBadge();
+  if (APPS_SCRIPT_URL) {
+    syncFromGoogle();
+  } else {
+    renderPropertyTabs();
+    renderTable();
+  }
+}
+
+function updateConnectionBadge() {
+  const badge = document.getElementById('connectionBadge');
+  if (APPS_SCRIPT_URL) {
+    badge.className = 'text-xs px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30';
+    badge.innerHTML = '<i class="fa-solid fa-circle-check mr-1"></i> Live Sheet Sync';
+  } else {
+    badge.className = 'text-xs px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30';
+    badge.innerHTML = '<i class="fa-solid fa-flask mr-1"></i> Demo Mode';
+  }
+}
+
+async function apiCall(payload) {
+  if (!APPS_SCRIPT_URL) return null;
+  const res = await fetch(APPS_SCRIPT_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'text/plain;charset=utf-8'
+    },
+    body: JSON.stringify(payload)
+  });
+  return res.json();
+}
+
+async function syncFromGoogle() {
+  if (!APPS_SCRIPT_URL) {
+    renderPropertyTabs();
+    renderTable();
+    return;
+  }
+  const btn = document.getElementById('syncBtn');
+  btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i>Syncing...';
+  btn.disabled = true;
+
+  try {
+    const res = await fetch(`${APPS_SCRIPT_URL}?action=init`);
+    const data = await res.json();
+    if (data.error) {
+      throw new Error(data.error);
+    }
+    if (data.properties && Object.keys(data.properties).length > 0) {
+      state = {
+        properties: data.properties,
+        contracts: data.contracts || [],
+        transactions: data.transactions || []
+      };
+      if (!state.properties[activeProperty]) {
+        activeProperty = Object.keys(state.properties)[0];
+      }
+    }
+  } catch (err) {
+    alert('Error syncing with Apps Script: ' + err.message);
+  } finally {
+    btn.innerHTML = '<i class="fa-solid fa-rotate mr-1"></i>Refresh Data';
+    btn.disabled = false;
+    renderPropertyTabs();
+    renderTable();
+  }
+}
+
+function renderPropertyTabs() {
+  const container = document.getElementById('propertyTabsContainer');
+  const propNames = Object.keys(state.properties);
+  container.innerHTML = propNames.map(prop => {
+    const isActive = prop === activeProperty;
+    return `
+      <button onclick="selectProperty('${prop.replace(/'/g, "\\'")}')"
+        class="px-4 py-1.5 text-xs font-semibold rounded-t-md border-t border-x transition ${
+          isActive
+            ? 'bg-white text-emerald-700 border-slate-300 shadow-xs'
+            : 'bg-slate-200/70 text-slate-600 border-transparent hover:bg-slate-300/60'
+        }">
+        <i class="fa-solid fa-table-cells mr-1.5 ${isActive ? 'text-emerald-600' : 'text-slate-400'}"></i>${prop}
+      </button>
+    `;
+  }).join('');
+}
+
+function selectProperty(propName) {
+  activeProperty = propName;
+  renderPropertyTabs();
+  renderTable();
+}
+
+async function addNewPropertyTab() {
+  const propName = prompt('Enter new Property Tab name (also creates a Drive folder):');
+  if (!propName || !propName.trim()) return;
+  const cleanName = propName.trim();
+  if (state.properties[cleanName]) {
+    alert('A property tab with that name already exists.');
+    return;
+  }
+
+  if (APPS_SCRIPT_URL) {
+    const res = await apiCall({ action: 'addProperty', propertyName: cleanName });
+    if (res && res.success) {
+      state = res.data;
+    } else {
+      alert(res?.error || 'Failed to create property tab');
+      return;
+    }
+  } else {
+    state.properties[cleanName] = [];
+  }
+
+  activeProperty = cleanName;
+  renderPropertyTabs();
+  renderTable();
+}
+
+function renderTable() {
+  const tbody = document.getElementById('tenantTableBody');
+  const search = document.getElementById('searchInput').value.toLowerCase();
+  const intentFilter = document.getElementById('intentFilter').value;
+  const tenants = state.properties[activeProperty] || [];
+
+  const filtered = tenants.filter(t => {
+    const matchesSearch =
+      String(t.unit || '').toLowerCase().includes(search) ||
+      String(t.name || '').toLowerCase().includes(search) ||
+      String(t.messengerName || '').toLowerCase().includes(search) ||
+      String(t.intent || '').toLowerCase().includes(search);
+    const matchesIntent = !intentFilter || t.intent === intentFilter;
+    return matchesSearch && matchesIntent;
+  });
+
+  if (filtered.length === 0) {
+    tbody.innerHTML = `
+      <tr>
+        <td colspan="13" class="px-6 py-12 text-center text-slate-400">
+          No tenant records found in <strong>${activeProperty}</strong>. Click <strong>Add Tenant</strong> to create one.
+        </td>
+      </tr>
+    `;
+    return;
+  }
+
+  tbody.innerHTML = filtered.map(t => {
+    const intentColors = {
+      'Active': 'bg-emerald-100 text-emerald-800',
+      'Renew': 'bg-blue-100 text-blue-800',
+      'Move-out': 'bg-rose-100 text-rose-800',
+      'Pending': 'bg-amber-100 text-amber-800'
+    };
+    const badgeClass = intentColors[t.intent] || 'bg-slate-100 text-slate-700';
+    const safeTenantId = String(t.tenantId || '').replace(/'/g, "\\'");
+
+    return `
+      <tr class="hover:bg-emerald-50/40 bg-white transition group">
+        <td class="px-3 py-2 font-semibold text-slate-900 sticky-col-1">${t.unit}</td>
+        <td class="px-3 py-2 font-medium text-emerald-700 hover:underline cursor-pointer sticky-col-2"
+            onclick="openTenantModal('${safeTenantId}', 'profile')">
+          ${t.name}
+        </td>
+        <td class="px-3 py-2">${t.messengerName || '-'}</td>
+        <td class="px-3 py-2">${t.contactNumber || '-'}</td>
+        <td class="px-3 py-2">${t.contract || '-'}</td>
+        <td class="px-3 py-2 text-right font-mono">${fmtMoney(t.rate)}</td>
+        <td class="px-3 py-2 text-right font-mono">${fmtMoney(t.firstDepo)}</td>
+        <td class="px-3 py-2 text-right font-mono">${fmtMoney(t.secondDepo)}</td>
+        <td class="px-3 py-2">${formatShortDate(t.renewalMovein, 'date') || '-'}</td>
+        <td class="px-3 py-2">${formatShortDate(t.endOfContract, 'date') || '-'}</td>
+        <td class="px-3 py-2">
+          <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold ${badgeClass}">${t.intent || 'Active'}</span>
+        </td>
+        <td class="px-3 py-2">${formatShortDate(t.date, 'date') || '-'}</td>
+        <td class="px-3 py-2 text-center space-x-1">
+          <button onclick="openTenantModal('${safeTenantId}', 'profile')" title="Edit Tenant Details"
+            class="px-2 py-1 rounded bg-amber-50 hover:bg-amber-100 text-amber-700 font-medium border border-amber-200">
+            <i class="fa-solid fa-pen-to-square"></i>
+          </button>
+          <button onclick="openTenantModal('${safeTenantId}', 'transactions')" title="Monthly Transactions"
+            class="px-2 py-1 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-medium border border-emerald-200">
+            <i class="fa-solid fa-receipt mr-1"></i>Ledger
+          </button>
+          <button onclick="openTenantModal('${safeTenantId}', 'contracts')" title="Contracts List"
+            class="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium">
+            <i class="fa-solid fa-file-contract"></i>
+          </button>
+          ${t.folderUrl ? `
+            <a href="${t.folderUrl}" target="_blank" title="Open Tenant Drive Folder"
+              class="inline-block px-2 py-1 rounded bg-blue-50 hover:bg-blue-100 text-blue-600">
+              <i class="fa-brands fa-google-drive"></i>
+            </a>
+          ` : ''}
+        </td>
+      </tr>
+    `;
+  }).join('');
+}
+
+// ==========================================
+// MODAL & SUB-TABS LOGIC (STRICT TENANT SCOPING)
+// ==========================================
+function openTenantModal(tenantId = null, defaultTab = 'profile') {
+  const modal = document.getElementById('tenantModal');
+  document.getElementById('modalPropertyBadge').textContent = activeProperty;
+
+  // 1. Always reset modal state & clear previous tenant's tables/badges first
+  selectedTenantId = null;
+  document.getElementById('tenantForm').reset();
+  document.getElementById('f_tenantId').value = '';
+  document.getElementById('modalDriveLink').classList.add('hidden');
+  document.getElementById('tenantContractsBody').innerHTML = '';
+  document.getElementById('tenantTransactionsBody').innerHTML = '';
+  document.getElementById('contractCountBadge').textContent = '0';
+  document.getElementById('txCountBadge').textContent = '0';
+  document.getElementById('txPreviewTotal').textContent = fmtMoney(0);
+
+  // 2. Strict lookup: require a non-empty tenantId within the active property
+  const cleanId = tenantId ? String(tenantId).trim() : '';
+  const tenant = cleanId
+    ? (state.properties[activeProperty] || []).find(t => String(t.tenantId || '').trim() === cleanId)
+    : null;
+
+  if (tenant) {
+    selectedTenantId = cleanId;
+    document.getElementById('modalTitle').textContent = `${tenant.unit} — ${tenant.name}`;
+    document.getElementById('f_tenantId').value = cleanId;
+    document.getElementById('f_unit').value = tenant.unit || '';
+    document.getElementById('f_name').value = tenant.name || '';
+    document.getElementById('f_messengerName').value = tenant.messengerName || '';
+    document.getElementById('f_contactNumber').value = tenant.contactNumber || '';
+    document.getElementById('f_contract').value = tenant.contract || '';
+    document.getElementById('f_rate').value = tenant.rate ?? '';
+    document.getElementById('f_firstDepo').value = tenant.firstDepo ?? '';
+    document.getElementById('f_secondDepo').value = tenant.secondDepo ?? '';
+    document.getElementById('f_renewalMovein').value = toInputDate(tenant.renewalMovein);
+    document.getElementById('f_endOfContract').value = toInputDate(tenant.endOfContract);
+    document.getElementById('f_intent').value = tenant.intent || 'Active';
+    document.getElementById('f_date').value = toInputDate(tenant.date);
+
+    // Pre-fill default rent in transaction & contract forms for THIS tenant
+    document.getElementById('tx_rent').value = tenant.rate || 0;
+    document.getElementById('c_rate').value = tenant.rate || 0;
+    updateTxPreview();
+
+    const driveBtn = document.getElementById('modalDriveLink');
+    if (tenant.folderUrl) {
+      driveBtn.href = tenant.folderUrl;
+      driveBtn.classList.remove('hidden');
+    }
+
+    // Show sub-tabs and render ONLY this tenant's contracts & transactions
+    document.getElementById('tabBtn-contracts').classList.remove('hidden');
+    document.getElementById('tabBtn-transactions').classList.remove('hidden');
+    renderTenantContracts(cleanId);
+    renderTenantTransactions(cleanId);
+  } else {
+    // New Tenant Profile: hide contracts & transactions until tenant is saved
+    document.getElementById('modalTitle').textContent = 'New Tenant Profile';
+    document.getElementById('tabBtn-contracts').classList.add('hidden');
+    document.getElementById('tabBtn-transactions').classList.add('hidden');
+  }
+
+  switchModalTab(tenant ? defaultTab : 'profile');
+  modal.classList.remove('hidden');
+  modal.classList.add('flex');
+}
+
+function closeTenantModal() {
+  selectedTenantId = null;
+  document.getElementById('tenantContractsBody').innerHTML = '';
+  document.getElementById('tenantTransactionsBody').innerHTML = '';
+  const modal = document.getElementById('tenantModal');
+  modal.classList.add('hidden');
+  modal.classList.remove('flex');
+}
+
+function switchModalTab(tab) {
+  ['profile', 'contracts', 'transactions'].forEach(t => {
+    const btn = document.getElementById(`tabBtn-${t}`);
+    if (t === tab) {
+      btn.className = 'py-3 border-b-2 border-emerald-600 text-emerald-700';
+    } else {
+      btn.className = 'py-3 border-b-2 border-transparent text-slate-500 hover:text-slate-800';
+    }
+  });
+
+  document.getElementById('tenantForm').classList.toggle('hidden', tab !== 'profile');
+  document.getElementById('contractsSection').classList.toggle('hidden', tab !== 'contracts');
+  document.getElementById('transactionsSection').classList.toggle('hidden', tab !== 'transactions');
+}
+
+async function saveTenantProfile(e) {
+  e.preventDefault();
+  const btn = document.getElementById('saveTenantBtn');
+  btn.disabled = true;
+  btn.textContent = 'Saving & Syncing...';
+
+  const existingId = document.getElementById('f_tenantId').value.trim();
+
+  const tenantPayload = {
+    tenantId: existingId || null,
+    unit: document.getElementById('f_unit').value.trim(),
+    name: document.getElementById('f_name').value.trim(),
+    messengerName: document.getElementById('f_messengerName').value.trim(),
+    contactNumber: document.getElementById('f_contactNumber').value.trim(),
+    contract: document.getElementById('f_contract').value.trim(),
+    rate: Number(document.getElementById('f_rate').value) || 0,
+    firstDepo: Number(document.getElementById('f_firstDepo').value) || 0,
+    secondDepo: Number(document.getElementById('f_secondDepo').value) || 0,
+    renewalMovein: document.getElementById('f_renewalMovein').value,
+    endOfContract: document.getElementById('f_endOfContract').value,
+    intent: document.getElementById('f_intent').value,
+    date: document.getElementById('f_date').value
+  };
+
+  try {
+    if (APPS_SCRIPT_URL) {
+      const res = await apiCall({
+        action: 'saveTenant',
+        property: activeProperty,
+        tenant: tenantPayload
+      });
+      if (res && res.success) {
+        state = res.data;
+        renderPropertyTabs();
+      } else {
+        throw new Error(res?.error || 'Error saving tenant.');
+      }
+    } else {
+      const list = state.properties[activeProperty] || [];
+      if (!tenantPayload.tenantId) {
+        tenantPayload.tenantId = 'TNT-' + Date.now().toString().slice(-5);
+        tenantPayload.folderUrl = 'https://drive.google.com/drive/folders/1DraqO3SqDKgdk85mpo7JxEu2acAGAimX';
+        list.push(tenantPayload);
+      } else {
+        const idx = list.findIndex(x => String(x.tenantId).trim() === tenantPayload.tenantId);
+        if (idx >= 0) {
+          tenantPayload.folderUrl = list[idx].folderUrl;
+          list[idx] = tenantPayload;
+        }
+      }
+    }
+
+    renderTable();
+    closeTenantModal();
+  } catch (err) {
+    alert(err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Save Tenant & Sync Folder';
+  }
+}
+
+// ==========================================
+// CONTRACTS LIST LOGIC
+// ==========================================
+function renderTenantContracts(tenantId) {
+  const cleanId = String(tenantId || '').trim();
+  const tbody = document.getElementById('tenantContractsBody');
+
+  if (!cleanId) {
+    document.getElementById('contractCountBadge').textContent = '0';
+    tbody.innerHTML = '<tr><td colspan="6" class="px-3 py-6 text-center text-slate-400">Save tenant profile first to add contracts.</td></tr>';
+    return;
+  }
+
+  // Filter strictly by exact Tenant ID AND active Property
+  const list = (state.contracts || []).filter(c =>
+    String(c.tenantId || '').trim() === cleanId &&
+    String(c.property || '').trim() === String(activeProperty).trim()
+  );
+
+  document.getElementById('contractCountBadge').textContent = list.length;
+
+  if (list.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="6" class="px-3 py-6 text-center text-slate-400">No contracts recorded for this tenant yet.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = list.map(c => `
+    <tr>
+      <td class="px-3 py-2 font-mono text-slate-500">${c.contractId}</td>
+      <td class="px-3 py-2 font-semibold text-slate-800">${c.contractLabel}</td>
+      <td class="px-3 py-2">${formatShortDate(c.startDate, 'date')} → ${formatShortDate(c.endDate, 'date')}</td>
+      <td class="px-3 py-2 text-right font-mono">${fmtMoney(c.rate)}</td>
+      <td class="px-3 py-2">
+        <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold ${c.status === 'Active' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700'}">
+          ${c.status}
+        </span>
+      </td>
+      <td class="px-3 py-2 text-center">
+        ${c.fileUrl ? `<a href="${c.fileUrl}" target="_blank" class="text-blue-600 hover:underline"><i class="fa-solid fa-up-right-from-square"></i> View</a>` : '-'}
+      </td>
+    </tr>
+  `).join('');
+}
+
+async function addContractRecord(e) {
+  e.preventDefault();
+  const cleanId = String(selectedTenantId || '').trim();
+  const tenant = (state.properties[activeProperty] || []).find(t => String(t.tenantId || '').trim() === cleanId);
+  if (!tenant) return;
+
+  const submitBtn = e.target.querySelector('button[type="submit"]');
+  submitBtn.disabled = true;
+
+  const contractPayload = {
+    tenantId: cleanId,
+    property: activeProperty,
+    unit: tenant.unit,
+    tenantName: tenant.name,
+    contractLabel: document.getElementById('c_label').value.trim(),
+    startDate: document.getElementById('c_start').value,
+    endDate: document.getElementById('c_end').value,
+    rate: Number(document.getElementById('c_rate').value) || 0,
+    fileUrl: document.getElementById('c_url').value.trim(),
+    status: document.getElementById('c_status').value
+  };
+
+  try {
+    if (APPS_SCRIPT_URL) {
+      const res = await apiCall({ action: 'saveContract', contract: contractPayload });
+      if (res && res.success) {
+        state = res.data;
+      } else {
+        throw new Error(res?.error || 'Failed to save contract.');
+      }
+    } else {
+      contractPayload.contractId = 'CTR-' + Date.now().toString().slice(-5);
+      state.contracts.unshift(contractPayload);
+    }
+
+    document.getElementById('c_label').value = '';
+    document.getElementById('c_url').value = '';
+    renderTenantContracts(cleanId);
+  } catch (err) {
+    alert(err.message);
+  } finally {
+    submitBtn.disabled = false;
+  }
+}
+
+// ==========================================
+// TRANSACTION HISTORY MODAL LOGIC
+// ==========================================
+function updateTxPreview() {
+  const rent = Number(document.getElementById('tx_rent').value) || 0;
+  const pen = Number(document.getElementById('tx_penalties').value) || 0;
+  const add = Number(document.getElementById('tx_addOns').value) || 0;
+  const water = Number(document.getElementById('tx_waterBill').value) || 0;
+  document.getElementById('txPreviewTotal').textContent = fmtMoney(rent + pen + add + water);
+}
+
+function renderTenantTransactions(tenantId) {
+  const cleanId = String(tenantId || '').trim();
+  const tbody = document.getElementById('tenantTransactionsBody');
+
+  if (!cleanId) {
+    document.getElementById('txCountBadge').textContent = '0';
+    tbody.innerHTML = '<tr><td colspan="9" class="px-3 py-6 text-center text-slate-400">Save tenant profile first to record transactions.</td></tr>';
+    return;
+  }
+
+  // Filter strictly by exact Tenant ID AND active Property
+  const list = (state.transactions || []).filter(tx =>
+    String(tx.tenantId || '').trim() === cleanId &&
+    String(tx.property || '').trim() === String(activeProperty).trim()
+  );
+
+  document.getElementById('txCountBadge').textContent = list.length;
+
+  if (list.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="9" class="px-3 py-6 text-center text-slate-400">No monthly transactions recorded for this tenant yet.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = list.map(tx => {
+    const shortMonth = formatShortDate(tx.billingMonth, 'date'); // Change 'date' to 'month' if you want YYYY-MM
+    const shortPaidDate = formatShortDate(tx.paidDate, 'date');
+
+    return `
+      <tr class="hover:bg-slate-50">
+        <td class="px-3 py-2 font-semibold text-slate-800">${shortMonth || '-'}</td>
+        <td class="px-3 py-2 text-right font-mono">${fmtMoney(tx.rent)}</td>
+        <td class="px-3 py-2 text-right font-mono text-rose-600">${fmtMoney(tx.penalties)}</td>
+        <td class="px-3 py-2 text-right font-mono">${fmtMoney(tx.addOns)}</td>
+        <td class="px-3 py-2 text-right font-mono text-sky-700">${fmtMoney(tx.waterBill)}</td>
+        <td class="px-3 py-2 text-right font-mono font-bold text-slate-900">${fmtMoney(tx.total)}</td>
+        <td class="px-3 py-2">
+          <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+            tx.status === 'Paid' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+          }">${tx.status}</span>
+        </td>
+        <td class="px-3 py-2">${shortPaidDate || '-'}</td>
+        <td class="px-3 py-2 text-slate-500">${tx.notes || '-'}</td>
+      </tr>
+    `;
+  }).join('');
+}
+
+async function addTransactionRecord(e) {
+  e.preventDefault();
+  const cleanId = String(selectedTenantId || '').trim();
+  const tenant = (state.properties[activeProperty] || []).find(t => String(t.tenantId || '').trim() === cleanId);
+  if (!tenant) return;
+
+  const submitBtn = e.target.querySelector('button[type="submit"]');
+  submitBtn.disabled = true;
+
+  const rent = Number(document.getElementById('tx_rent').value) || 0;
+  const penalties = Number(document.getElementById('tx_penalties').value) || 0;
+  const addOns = Number(document.getElementById('tx_addOns').value) || 0;
+  const waterBill = Number(document.getElementById('tx_waterBill').value) || 0;
+
+  const txPayload = {
+    tenantId: cleanId,
+    property: activeProperty,
+    unit: tenant.unit,
+    tenantName: tenant.name,
+    billingMonth: document.getElementById('tx_month').value,
+    rent,
+    penalties,
+    addOns,
+    waterBill,
+    total: rent + penalties + addOns + waterBill,
+    status: document.getElementById('tx_status').value,
+    paidDate: document.getElementById('tx_paidDate').value,
+    notes: document.getElementById('tx_notes').value.trim()
+  };
+
+  try {
+    if (APPS_SCRIPT_URL) {
+      const res = await apiCall({ action: 'saveTransaction', transaction: txPayload });
+      if (res && res.success) {
+        state = res.data;
+      } else {
+        throw new Error(res?.error || 'Failed to save transaction.');
+      }
+    } else {
+      txPayload.transactionId = 'TRX-' + Date.now().toString().slice(-5);
+      state.transactions.unshift(txPayload);
+    }
+
+    document.getElementById('tx_penalties').value = 0;
+    document.getElementById('tx_addOns').value = 0;
+    document.getElementById('tx_waterBill').value = 0;
+    document.getElementById('tx_notes').value = '';
+    updateTxPreview();
+    renderTenantTransactions(cleanId);
+  } catch (err) {
+    alert(err.message);
+  } finally {
+    submitBtn.disabled = false;
+  }
+}
+
+// ==========================================
+// CONFIG MODAL LOGIC
+// ==========================================
+function openConfigModal() {
+  document.getElementById('scriptUrlInput').value = APPS_SCRIPT_URL;
+  document.getElementById('configModal').classList.remove('hidden');
+  document.getElementById('configModal').classList.add('flex');
+}
+
+function closeConfigModal() {
+  document.getElementById('configModal').classList.add('hidden');
+  document.getElementById('configModal').classList.remove('flex');
+}
+
+function saveScriptUrl() {
+  const inputVal = document.getElementById('scriptUrlInput').value.trim();
+  APPS_SCRIPT_URL = inputVal || DEFAULT_APPS_SCRIPT_URL;
+  localStorage.setItem('tenant_apps_script_url', APPS_SCRIPT_URL);
+  updateConnectionBadge();
+  closeConfigModal();
+  syncFromGoogle();
+}
+
+initApp();
