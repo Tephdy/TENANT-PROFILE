@@ -2,6 +2,7 @@ const DEFAULT_APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwe5f4y
 let APPS_SCRIPT_URL = localStorage.getItem('tenant_apps_script_url') || DEFAULT_APPS_SCRIPT_URL;
 let activeProperty = 'Property 1';
 let selectedTenantId = null;
+let editingTxId = null;
 
 // Initial State (Populated automatically on load from your Google Sheet)
 let state = {
@@ -218,7 +219,7 @@ function renderTable() {
             onclick="openTenantModal('${safeTenantId}', 'profile')">
           ${t.name}
         </td>
-        <td class="px-3 py-2">${t.messengerName || '-'}</td>
+        <td class="px-3 py-2 min-w-[180px]">${t.messengerName || '-'}</td>
         <td class="px-3 py-2">${t.contactNumber || '-'}</td>
         <td class="px-3 py-2">${t.contract || '-'}</td>
         <td class="px-3 py-2 text-right font-mono">${fmtMoney(t.rate)}</td>
@@ -227,7 +228,7 @@ function renderTable() {
         <td class="px-3 py-2">${formatShortDate(t.renewalMovein, 'date') || '-'}</td>
         <td class="px-3 py-2">${formatShortDate(t.endOfContract, 'date') || '-'}</td>
         <td class="px-3 py-2">
-          <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold ${badgeClass}">${t.intent || 'Active'}</span>
+          <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold ${badgeClass}">${formatShortDate(t.intent, 'date') || 'Active'}</span>
         </td>
         <td class="px-3 py-2">${formatShortDate(t.date, 'date') || '-'}</td>
         <td class="px-3 py-2 text-center space-x-1">
@@ -264,6 +265,7 @@ function openTenantModal(tenantId = null, defaultTab = 'profile') {
 
   // 1. Always reset modal state & clear previous tenant's tables/badges first
   selectedTenantId = null;
+  editingTxId = null;
   document.getElementById('tenantForm').reset();
   document.getElementById('f_tenantId').value = '';
   document.getElementById('modalDriveLink').classList.add('hidden');
@@ -326,6 +328,7 @@ function openTenantModal(tenantId = null, defaultTab = 'profile') {
 
 function closeTenantModal() {
   selectedTenantId = null;
+  editingTxId = null;
   document.getElementById('tenantContractsBody').innerHTML = '';
   document.getElementById('tenantTransactionsBody').innerHTML = '';
   const modal = document.getElementById('tenantModal');
@@ -500,7 +503,7 @@ async function addContractRecord(e) {
 }
 
 // ==========================================
-// TRANSACTION HISTORY MODAL LOGIC
+// TRANSACTION HISTORY MODAL LOGIC (INLINE EDITABLE)
 // ==========================================
 function updateTxPreview() {
   const rent = Number(document.getElementById('tx_rent').value) || 0;
@@ -516,7 +519,7 @@ function renderTenantTransactions(tenantId) {
 
   if (!cleanId) {
     document.getElementById('txCountBadge').textContent = '0';
-    tbody.innerHTML = '<tr><td colspan="9" class="px-3 py-6 text-center text-slate-400">Save tenant profile first to record transactions.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="10" class="px-3 py-6 text-center text-slate-400">Save tenant profile first to record transactions.</td></tr>';
     return;
   }
 
@@ -529,22 +532,84 @@ function renderTenantTransactions(tenantId) {
   document.getElementById('txCountBadge').textContent = list.length;
 
   if (list.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="9" class="px-3 py-6 text-center text-slate-400">No monthly transactions recorded for this tenant yet.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="10" class="px-3 py-6 text-center text-slate-400">No monthly transactions recorded for this tenant yet.</td></tr>';
     return;
   }
 
   tbody.innerHTML = list.map(tx => {
-    const shortMonth = formatShortDate(tx.billingMonth, 'date'); // Change 'date' to 'month' if you want YYYY-MM
+    const txId = String(tx.transactionId || '').trim();
+    const safeTxId = txId.replace(/'/g, "\\'");
+    const shortMonth = formatShortDate(tx.billingMonth, 'date');
     const shortPaidDate = formatShortDate(tx.paidDate, 'date');
+    const rent = Number(tx.rent) || 0;
+    const penalties = Number(tx.penalties) || 0;
+    const addOns = Number(tx.addOns) || 0;
+    const waterBill = Number(tx.waterBill) || 0;
+    const total = rent + penalties + addOns + waterBill;
+
+    if (editingTxId === txId) {
+      return `
+        <tr class="bg-emerald-50/70" data-edit-tx-id="${txId}">
+          <td class="px-2 py-1.5">
+            <input id="edit_tx_month_${txId}" type="date" value="${toInputDate(tx.billingMonth)}"
+              class="w-32 text-xs border border-slate-300 rounded px-1.5 py-1 bg-white" />
+          </td>
+          <td class="px-2 py-1.5 text-right">
+            <input id="edit_tx_rent_${txId}" type="number" step="0.01" value="${rent}" oninput="updateEditTxRowTotal('${safeTxId}')"
+              class="w-24 text-xs border border-slate-300 rounded px-1.5 py-1 bg-white text-right font-mono" />
+          </td>
+          <td class="px-2 py-1.5 text-right">
+            <input id="edit_tx_penalties_${txId}" type="number" step="0.01" value="${penalties}" oninput="updateEditTxRowTotal('${safeTxId}')"
+              class="w-20 text-xs border border-slate-300 rounded px-1.5 py-1 bg-white text-right font-mono text-rose-600" />
+          </td>
+          <td class="px-2 py-1.5 text-right">
+            <input id="edit_tx_addOns_${txId}" type="number" step="0.01" value="${addOns}" oninput="updateEditTxRowTotal('${safeTxId}')"
+              class="w-20 text-xs border border-slate-300 rounded px-1.5 py-1 bg-white text-right font-mono" />
+          </td>
+          <td class="px-2 py-1.5 text-right">
+            <input id="edit_tx_waterBill_${txId}" type="number" step="0.01" value="${waterBill}" oninput="updateEditTxRowTotal('${safeTxId}')"
+              class="w-20 text-xs border border-slate-300 rounded px-1.5 py-1 bg-white text-right font-mono text-sky-700" />
+          </td>
+          <td id="edit_tx_total_${txId}" class="px-3 py-1.5 text-right font-mono font-bold text-slate-900">
+            ${fmtMoney(total)}
+          </td>
+          <td class="px-2 py-1.5">
+            <select id="edit_tx_status_${txId}" class="text-xs border border-slate-300 rounded px-1.5 py-1 bg-white">
+              <option value="Paid" ${tx.status === 'Paid' ? 'selected' : ''}>Paid</option>
+              <option value="Unpaid" ${tx.status === 'Unpaid' ? 'selected' : ''}>Unpaid</option>
+              <option value="Partial" ${tx.status === 'Partial' ? 'selected' : ''}>Partial</option>
+            </select>
+          </td>
+          <td class="px-2 py-1.5">
+            <input id="edit_tx_paidDate_${txId}" type="date" value="${toInputDate(tx.paidDate)}"
+              class="w-32 text-xs border border-slate-300 rounded px-1.5 py-1 bg-white" />
+          </td>
+          <td class="px-2 py-1.5">
+            <input id="edit_tx_notes_${txId}" type="text" value="${String(tx.notes || '').replace(/"/g, '&quot;')}" placeholder="Notes"
+              class="w-36 text-xs border border-slate-300 rounded px-1.5 py-1 bg-white" />
+          </td>
+          <td class="px-2 py-1.5 text-center whitespace-nowrap space-x-1">
+            <button onclick="saveEditedTransaction('${safeTxId}')" title="Save Changes"
+              class="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold">
+              <i class="fa-solid fa-check"></i>
+            </button>
+            <button onclick="cancelEditTransaction()" title="Cancel"
+              class="px-2 py-1 rounded bg-slate-200 hover:bg-slate-300 text-slate-700 text-[11px] font-semibold">
+              <i class="fa-solid fa-xmark"></i>
+            </button>
+          </td>
+        </tr>
+      `;
+    }
 
     return `
       <tr class="hover:bg-slate-50">
         <td class="px-3 py-2 font-semibold text-slate-800">${shortMonth || '-'}</td>
-        <td class="px-3 py-2 text-right font-mono">${fmtMoney(tx.rent)}</td>
-        <td class="px-3 py-2 text-right font-mono text-rose-600">${fmtMoney(tx.penalties)}</td>
-        <td class="px-3 py-2 text-right font-mono">${fmtMoney(tx.addOns)}</td>
-        <td class="px-3 py-2 text-right font-mono text-sky-700">${fmtMoney(tx.waterBill)}</td>
-        <td class="px-3 py-2 text-right font-mono font-bold text-slate-900">${fmtMoney(tx.total)}</td>
+        <td class="px-3 py-2 text-right font-mono">${fmtMoney(rent)}</td>
+        <td class="px-3 py-2 text-right font-mono text-rose-600">${fmtMoney(penalties)}</td>
+        <td class="px-3 py-2 text-right font-mono">${fmtMoney(addOns)}</td>
+        <td class="px-3 py-2 text-right font-mono text-sky-700">${fmtMoney(waterBill)}</td>
+        <td class="px-3 py-2 text-right font-mono font-bold text-slate-900">${fmtMoney(total)}</td>
         <td class="px-3 py-2">
           <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold ${
             tx.status === 'Paid' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
@@ -552,9 +617,86 @@ function renderTenantTransactions(tenantId) {
         </td>
         <td class="px-3 py-2">${shortPaidDate || '-'}</td>
         <td class="px-3 py-2 text-slate-500">${tx.notes || '-'}</td>
+        <td class="px-3 py-2 text-center">
+          <button onclick="startEditTransaction('${safeTxId}')" title="Edit Transaction"
+            class="px-2 py-1 rounded bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 text-[11px] font-medium">
+            <i class="fa-solid fa-pen-to-square"></i> Edit
+          </button>
+        </td>
       </tr>
     `;
   }).join('');
+}
+
+function startEditTransaction(txId) {
+  editingTxId = String(txId || '').trim();
+  renderTenantTransactions(selectedTenantId);
+}
+
+function cancelEditTransaction() {
+  editingTxId = null;
+  renderTenantTransactions(selectedTenantId);
+}
+
+function updateEditTxRowTotal(txId) {
+  const id = String(txId || '').trim();
+  const rent = Number(document.getElementById(`edit_tx_rent_${id}`)?.value) || 0;
+  const penalties = Number(document.getElementById(`edit_tx_penalties_${id}`)?.value) || 0;
+  const addOns = Number(document.getElementById(`edit_tx_addOns_${id}`)?.value) || 0;
+  const waterBill = Number(document.getElementById(`edit_tx_waterBill_${id}`)?.value) || 0;
+  const totalEl = document.getElementById(`edit_tx_total_${id}`);
+  if (totalEl) {
+    totalEl.textContent = fmtMoney(rent + penalties + addOns + waterBill);
+  }
+}
+
+async function saveEditedTransaction(txId) {
+  const id = String(txId || '').trim();
+  const cleanTenantId = String(selectedTenantId || '').trim();
+  const tenant = (state.properties[activeProperty] || []).find(t => String(t.tenantId || '').trim() === cleanTenantId);
+  const existingTx = (state.transactions || []).find(tx => String(tx.transactionId || '').trim() === id);
+  if (!existingTx) return;
+
+  const rent = Number(document.getElementById(`edit_tx_rent_${id}`)?.value) || 0;
+  const penalties = Number(document.getElementById(`edit_tx_penalties_${id}`)?.value) || 0;
+  const addOns = Number(document.getElementById(`edit_tx_addOns_${id}`)?.value) || 0;
+  const waterBill = Number(document.getElementById(`edit_tx_waterBill_${id}`)?.value) || 0;
+
+  const updatedPayload = {
+    transactionId: id,
+    tenantId: cleanTenantId || existingTx.tenantId,
+    property: activeProperty,
+    unit: tenant ? tenant.unit : existingTx.unit,
+    tenantName: tenant ? tenant.name : existingTx.tenantName,
+    billingMonth: document.getElementById(`edit_tx_month_${id}`)?.value || existingTx.billingMonth,
+    rent,
+    penalties,
+    addOns,
+    waterBill,
+    total: rent + penalties + addOns + waterBill,
+    status: document.getElementById(`edit_tx_status_${id}`)?.value || existingTx.status,
+    paidDate: document.getElementById(`edit_tx_paidDate_${id}`)?.value || '',
+    notes: (document.getElementById(`edit_tx_notes_${id}`)?.value || '').trim()
+  };
+
+  try {
+    if (APPS_SCRIPT_URL) {
+      const res = await apiCall({ action: 'saveTransaction', transaction: updatedPayload });
+      if (res && res.success) {
+        state = res.data;
+      } else {
+        throw new Error(res?.error || 'Failed to update transaction.');
+      }
+    } else {
+      const idx = (state.transactions || []).findIndex(tx => String(tx.transactionId || '').trim() === id);
+      if (idx >= 0) state.transactions[idx] = updatedPayload;
+    }
+
+    editingTxId = null;
+    renderTenantTransactions(cleanTenantId);
+  } catch (err) {
+    alert(err.message);
+  }
 }
 
 async function addTransactionRecord(e) {
