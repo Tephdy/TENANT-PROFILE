@@ -65,9 +65,9 @@
     <table class="sheet-table w-full border-collapse text-left text-xs">
       <thead>
         <tr class="text-slate-600 font-semibold uppercase tracking-wider text-[11px] border-b border-slate-300">
-          <th class="px-3 py-2.5 sticky-col-1 w-[88px]">Unit</th>
-          <th class="px-3 py-2.5 sticky-col-2 min-w-[170px]">Name</th>
-          <th class="px-3 py-2.5">Messenger Name</th>
+          <th class="px-3 py-2.5 sticky-col-1 w-[72px] min-w-[72px]">Unit</th>
+          <th class="px-3 py-2.5 sticky-col-2 min-w-[210px]">Name</th>
+          <th class="px-3 py-2.5 min-w-[180px]">Messenger Name</th>
           <th class="px-3 py-2.5">Contact Number</th>
           <th class="px-3 py-2.5">Contract</th>
           <th class="px-3 py-2.5 text-right">Rate</th>
@@ -101,7 +101,7 @@
   <!-- MODAL 1: TENANT PROFILE, CONTRACTS & TRANSACTION HISTORY  -->
   <!-- ========================================================= -->
   <div id="tenantModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs hidden items-center justify-center z-50 p-4">
-    <div class="bg-white rounded-xl shadow-2xl w-full max-w-6xl max-h-[90vh] flex flex-col overflow-hidden border border-slate-200">
+    <div class="bg-white rounded-xl shadow-2xl w-full max-w-8xl max-h-[90vh] flex flex-col overflow-hidden border border-slate-200">
       
       <!-- Modal Header -->
       <div class="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
@@ -277,6 +277,8 @@
               <span class="text-xs font-bold text-emerald-900 uppercase tracking-wide">Record Monthly Billing</span>
               <span class="text-xs font-semibold text-emerald-800">Computed Total: <span id="txPreviewTotal" class="font-bold text-sm">₱0.00</span></span>
             </div>
+
+            <!-- Row 1: Billing Month, Charges & Submit -->
             <div class="grid grid-cols-2 sm:grid-cols-6 gap-3">
               <div>
                 <label class="block text-[11px] font-semibold text-slate-600 mb-1">Billing Month *</label>
@@ -304,8 +306,45 @@
                 </button>
               </div>
             </div>
+
+            <!-- Row 2: Balance, Over, Mode of Payment, Reference Number & OR -->
+            <div class="grid grid-cols-2 sm:grid-cols-5 gap-3">
+              <div>
+                <label class="block text-[11px] font-semibold text-amber-800 mb-1">Balance (₱)</label>
+                <input id="tx_balance" type="number" step="0.01" value="0" class="w-full text-xs border border-slate-300 rounded px-2.5 py-1.5 bg-white font-mono text-amber-700" />
+              </div>
+              <div>
+                <label class="block text-[11px] font-semibold text-emerald-800 mb-1">Over (₱)</label>
+                <input id="tx_over" type="number" step="0.01" value="0" class="w-full text-xs border border-slate-300 rounded px-2.5 py-1.5 bg-white font-mono text-emerald-700" />
+              </div>
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-600 mb-1">Mode of Payment</label>
+                <input id="tx_modeOfPayment" type="text" list="paymentModeOptions" placeholder="GCash, Cash, Bank..."
+                  class="w-full text-xs border border-slate-300 rounded px-2.5 py-1.5 bg-white" />
+                <datalist id="paymentModeOptions">
+                  <option value="Cash"></option>
+                  <option value="GCash"></option>
+                  <option value="Maya"></option>
+                  <option value="Bank Transfer"></option>
+                  <option value="Check"></option>
+                </datalist>
+              </div>
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-600 mb-1">Reference Number</label>
+                <input id="tx_referenceNumber" type="text" placeholder="Ref #"
+                  class="w-full text-xs border border-slate-300 rounded px-2.5 py-1.5 bg-white font-mono" />
+              </div>
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-600 mb-1">OR (Official Receipt)</label>
+                <input id="tx_officialReceipt" type="text" placeholder="OR #"
+                  class="w-full text-xs border border-slate-300 rounded px-2.5 py-1.5 bg-white font-mono" />
+              </div>
+            </div>
+
+            <!-- Row 3: Status, Paid Date & Notes -->
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
+                <label class="block text-[11px] font-semibold text-slate-600 mb-1">Status</label>
                 <select id="tx_status" class="w-full text-xs border border-slate-300 rounded px-2.5 py-1.5 bg-white">
                   <option value="Paid">Paid</option>
                   <option value="Unpaid">Unpaid</option>
@@ -313,17 +352,19 @@
                 </select>
               </div>
               <div>
+                <label class="block text-[11px] font-semibold text-slate-600 mb-1">Paid Date</label>
                 <input id="tx_paidDate" type="date" class="w-full text-xs border border-slate-300 rounded px-2.5 py-1.5 bg-white" />
               </div>
               <div>
-                <input id="tx_notes" type="text" placeholder="Notes (e.g., GCash Ref #, Wi-Fi add-on)" class="w-full text-xs border border-slate-300 rounded px-2.5 py-1.5 bg-white" />
+                <label class="block text-[11px] font-semibold text-slate-600 mb-1">Notes</label>
+                <input id="tx_notes" type="text" placeholder="Notes (e.g., Wi-Fi add-on)" class="w-full text-xs border border-slate-300 rounded px-2.5 py-1.5 bg-white" />
               </div>
             </div>
           </form>
 
           <!-- Transaction Ledger Table -->
           <div class="overflow-x-auto border border-slate-200 rounded-lg">
-            <table class="w-full text-xs text-left">
+            <table class="w-full text-xs text-left whitespace-nowrap">
               <thead class="bg-slate-100 text-slate-600 font-semibold border-b border-slate-200">
                 <tr>
                   <th class="px-3 py-2">Month</th>
@@ -332,6 +373,11 @@
                   <th class="px-3 py-2 text-right">ADD ONS</th>
                   <th class="px-3 py-2 text-right">Water bill</th>
                   <th class="px-3 py-2 text-right font-bold text-slate-800">Total</th>
+                  <th class="px-3 py-2 text-right text-amber-700">Balance</th>
+                  <th class="px-3 py-2 text-right text-emerald-700">Over</th>
+                  <th class="px-3 py-2">Mode of Payment</th>
+                  <th class="px-3 py-2">Reference Number</th>
+                  <th class="px-3 py-2">OR (Official Receipt)</th>
                   <th class="px-3 py-2">Status</th>
                   <th class="px-3 py-2">Paid Date</th>
                   <th class="px-3 py-2">Notes</th>

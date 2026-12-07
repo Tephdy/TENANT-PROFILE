@@ -1,4 +1,4 @@
-const DEFAULT_APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwe5f4yuPK6p5iyffgn3m9N3VMN2QBfi51WEjyMUNqT5ryqMvBpLlMS8xidBzXD7CPQyg/exec';
+const DEFAULT_APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyn87vTwyx34fjhdNGoDGQr1KpEHaCWc-thp_02giSBJozfNo0Ve2JGE6VebmsBOnwMgQ/exec';
 let APPS_SCRIPT_URL = localStorage.getItem('tenant_apps_script_url') || DEFAULT_APPS_SCRIPT_URL;
 let activeProperty = 'Property 1';
 let selectedTenantId = null;
@@ -54,6 +54,23 @@ function toInputDate(val) {
   }
 
   return formatShortDate(str, 'date');
+}
+
+function toInputMonth(val) {
+  if (!val) return '';
+  const str = String(val).trim();
+  if (/^\d{4}-\d{2}$/.test(str)) return str;
+  const fullDate = toInputDate(str);
+  return /^\d{4}-\d{2}-\d{2}$/.test(fullDate) ? fullDate.slice(0, 7) : formatShortDate(str, 'month');
+}
+
+function escapeHtml(val) {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 function initApp() {
@@ -137,7 +154,7 @@ function renderPropertyTabs() {
             ? 'bg-white text-emerald-700 border-slate-300 shadow-xs'
             : 'bg-slate-200/70 text-slate-600 border-transparent hover:bg-slate-300/60'
         }">
-        <i class="fa-solid fa-table-cells mr-1.5 ${isActive ? 'text-emerald-600' : 'text-slate-400'}"></i>${prop}
+        <i class="fa-solid fa-table-cells mr-1.5 ${isActive ? 'text-emerald-600' : 'text-slate-400'}"></i>${escapeHtml(prop)}
       </button>
     `;
   }).join('');
@@ -195,7 +212,7 @@ function renderTable() {
     tbody.innerHTML = `
       <tr>
         <td colspan="13" class="px-6 py-12 text-center text-slate-400">
-          No tenant records found in <strong>${activeProperty}</strong>. Click <strong>Add Tenant</strong> to create one.
+          No tenant records found in <strong>${escapeHtml(activeProperty)}</strong>. Click <strong>Add Tenant</strong> to create one.
         </td>
       </tr>
     `;
@@ -214,21 +231,21 @@ function renderTable() {
 
     return `
       <tr class="hover:bg-emerald-50/40 bg-white transition group">
-        <td class="px-3 py-2 font-semibold text-slate-900 sticky-col-1">${t.unit}</td>
+        <td class="px-3 py-2 font-semibold text-slate-900 sticky-col-1">${escapeHtml(t.unit)}</td>
         <td class="px-3 py-2 font-medium text-emerald-700 hover:underline cursor-pointer sticky-col-2"
             onclick="openTenantModal('${safeTenantId}', 'profile')">
-          ${t.name}
+          ${escapeHtml(t.name)}
         </td>
-        <td class="px-3 py-2 min-w-[180px]">${t.messengerName || '-'}</td>
-        <td class="px-3 py-2">${t.contactNumber || '-'}</td>
-        <td class="px-3 py-2">${t.contract || '-'}</td>
+        <td class="px-3 py-2 min-w-[180px]">${escapeHtml(t.messengerName) || '-'}</td>
+        <td class="px-3 py-2">${escapeHtml(t.contactNumber) || '-'}</td>
+        <td class="px-3 py-2">${escapeHtml(t.contract) || '-'}</td>
         <td class="px-3 py-2 text-right font-mono">${fmtMoney(t.rate)}</td>
         <td class="px-3 py-2 text-right font-mono">${fmtMoney(t.firstDepo)}</td>
         <td class="px-3 py-2 text-right font-mono">${fmtMoney(t.secondDepo)}</td>
         <td class="px-3 py-2">${formatShortDate(t.renewalMovein, 'date') || '-'}</td>
         <td class="px-3 py-2">${formatShortDate(t.endOfContract, 'date') || '-'}</td>
         <td class="px-3 py-2">
-          <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold ${badgeClass}">${formatShortDate(t.intent, 'date') || 'Active'}</span>
+          <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold ${badgeClass}">${escapeHtml(formatShortDate(t.intent, 'date')) || 'Active'}</span>
         </td>
         <td class="px-3 py-2">${formatShortDate(t.date, 'date') || '-'}</td>
         <td class="px-3 py-2 text-center space-x-1">
@@ -245,7 +262,7 @@ function renderTable() {
             <i class="fa-solid fa-file-contract"></i>
           </button>
           ${t.folderUrl ? `
-            <a href="${t.folderUrl}" target="_blank" title="Open Tenant Drive Folder"
+            <a href="${escapeHtml(t.folderUrl)}" target="_blank" title="Open Tenant Drive Folder"
               class="inline-block px-2 py-1 rounded bg-blue-50 hover:bg-blue-100 text-blue-600">
               <i class="fa-brands fa-google-drive"></i>
             </a>
@@ -274,6 +291,18 @@ function openTenantModal(tenantId = null, defaultTab = 'profile') {
   document.getElementById('contractCountBadge').textContent = '0';
   document.getElementById('txCountBadge').textContent = '0';
   document.getElementById('txPreviewTotal').textContent = fmtMoney(0);
+
+  // Reset transaction billing form fields cleanly
+  ['tx_penalties', 'tx_addOns', 'tx_waterBill', 'tx_balance', 'tx_over'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.value = 0;
+  });
+  ['tx_month', 'tx_modeOfPayment', 'tx_referenceNumber', 'tx_officialReceipt', 'tx_paidDate', 'tx_notes'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.value = '';
+  });
+  const txStatusEl = document.getElementById('tx_status');
+  if (txStatusEl) txStatusEl.value = 'Paid';
 
   // 2. Strict lookup: require a non-empty tenantId within the active property
   const cleanId = tenantId ? String(tenantId).trim() : '';
@@ -441,17 +470,17 @@ function renderTenantContracts(tenantId) {
 
   tbody.innerHTML = list.map(c => `
     <tr>
-      <td class="px-3 py-2 font-mono text-slate-500">${c.contractId}</td>
-      <td class="px-3 py-2 font-semibold text-slate-800">${c.contractLabel}</td>
+      <td class="px-3 py-2 font-mono text-slate-500">${escapeHtml(c.contractId)}</td>
+      <td class="px-3 py-2 font-semibold text-slate-800">${escapeHtml(c.contractLabel)}</td>
       <td class="px-3 py-2">${formatShortDate(c.startDate, 'date')} → ${formatShortDate(c.endDate, 'date')}</td>
       <td class="px-3 py-2 text-right font-mono">${fmtMoney(c.rate)}</td>
       <td class="px-3 py-2">
         <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold ${c.status === 'Active' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700'}">
-          ${c.status}
+          ${escapeHtml(c.status)}
         </span>
       </td>
       <td class="px-3 py-2 text-center">
-        ${c.fileUrl ? `<a href="${c.fileUrl}" target="_blank" class="text-blue-600 hover:underline"><i class="fa-solid fa-up-right-from-square"></i> View</a>` : '-'}
+        ${c.fileUrl ? `<a href="${escapeHtml(c.fileUrl)}" target="_blank" class="text-blue-600 hover:underline"><i class="fa-solid fa-up-right-from-square"></i> View</a>` : '-'}
       </td>
     </tr>
   `).join('');
@@ -506,11 +535,14 @@ async function addContractRecord(e) {
 // TRANSACTION HISTORY MODAL LOGIC (INLINE EDITABLE)
 // ==========================================
 function updateTxPreview() {
-  const rent = Number(document.getElementById('tx_rent').value) || 0;
-  const pen = Number(document.getElementById('tx_penalties').value) || 0;
-  const add = Number(document.getElementById('tx_addOns').value) || 0;
-  const water = Number(document.getElementById('tx_waterBill').value) || 0;
-  document.getElementById('txPreviewTotal').textContent = fmtMoney(rent + pen + add + water);
+  const rent = Number(document.getElementById('tx_rent')?.value) || 0;
+  const pen = Number(document.getElementById('tx_penalties')?.value) || 0;
+  const add = Number(document.getElementById('tx_addOns')?.value) || 0;
+  const water = Number(document.getElementById('tx_waterBill')?.value) || 0;
+  const totalEl = document.getElementById('txPreviewTotal');
+  if (totalEl) {
+    totalEl.textContent = fmtMoney(rent + pen + add + water);
+  }
 }
 
 function renderTenantTransactions(tenantId) {
@@ -519,7 +551,7 @@ function renderTenantTransactions(tenantId) {
 
   if (!cleanId) {
     document.getElementById('txCountBadge').textContent = '0';
-    tbody.innerHTML = '<tr><td colspan="10" class="px-3 py-6 text-center text-slate-400">Save tenant profile first to record transactions.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="15" class="px-3 py-6 text-center text-slate-400">Save tenant profile first to record transactions.</td></tr>';
     return;
   }
 
@@ -532,60 +564,85 @@ function renderTenantTransactions(tenantId) {
   document.getElementById('txCountBadge').textContent = list.length;
 
   if (list.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="10" class="px-3 py-6 text-center text-slate-400">No monthly transactions recorded for this tenant yet.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="15" class="px-3 py-6 text-center text-slate-400">No monthly transactions recorded for this tenant yet.</td></tr>';
     return;
   }
 
   tbody.innerHTML = list.map(tx => {
     const txId = String(tx.transactionId || '').trim();
     const safeTxId = txId.replace(/'/g, "\\'");
-    const shortMonth = formatShortDate(tx.billingMonth, 'date');
+    const shortMonth = formatShortDate(tx.billingMonth, 'month');
     const shortPaidDate = formatShortDate(tx.paidDate, 'date');
     const rent = Number(tx.rent) || 0;
     const penalties = Number(tx.penalties) || 0;
     const addOns = Number(tx.addOns) || 0;
     const waterBill = Number(tx.waterBill) || 0;
     const total = rent + penalties + addOns + waterBill;
+    const balance = Number(tx.balance) || 0;
+    const over = Number(tx.over) || 0;
+    const modeOfPayment = String(tx.modeOfPayment || '').trim();
+    const referenceNumber = String(tx.referenceNumber || '').trim();
+    const officialReceipt = String(tx.officialReceipt || '').trim();
 
     if (editingTxId === txId) {
       return `
-        <tr class="bg-emerald-50/70" data-edit-tx-id="${txId}">
+        <tr class="bg-emerald-50/70" data-edit-tx-id="${escapeHtml(txId)}">
           <td class="px-2 py-1.5">
-            <input id="edit_tx_month_${txId}" type="date" value="${toInputDate(tx.billingMonth)}"
+            <input id="edit_tx_month_${escapeHtml(txId)}" type="month" value="${toInputMonth(tx.billingMonth)}"
               class="w-32 text-xs border border-slate-300 rounded px-1.5 py-1 bg-white" />
           </td>
           <td class="px-2 py-1.5 text-right">
-            <input id="edit_tx_rent_${txId}" type="number" step="0.01" value="${rent}" oninput="updateEditTxRowTotal('${safeTxId}')"
+            <input id="edit_tx_rent_${escapeHtml(txId)}" type="number" step="0.01" value="${rent}" oninput="updateEditTxRowTotal('${safeTxId}')"
               class="w-24 text-xs border border-slate-300 rounded px-1.5 py-1 bg-white text-right font-mono" />
           </td>
           <td class="px-2 py-1.5 text-right">
-            <input id="edit_tx_penalties_${txId}" type="number" step="0.01" value="${penalties}" oninput="updateEditTxRowTotal('${safeTxId}')"
+            <input id="edit_tx_penalties_${escapeHtml(txId)}" type="number" step="0.01" value="${penalties}" oninput="updateEditTxRowTotal('${safeTxId}')"
               class="w-20 text-xs border border-slate-300 rounded px-1.5 py-1 bg-white text-right font-mono text-rose-600" />
           </td>
           <td class="px-2 py-1.5 text-right">
-            <input id="edit_tx_addOns_${txId}" type="number" step="0.01" value="${addOns}" oninput="updateEditTxRowTotal('${safeTxId}')"
+            <input id="edit_tx_addOns_${escapeHtml(txId)}" type="number" step="0.01" value="${addOns}" oninput="updateEditTxRowTotal('${safeTxId}')"
               class="w-20 text-xs border border-slate-300 rounded px-1.5 py-1 bg-white text-right font-mono" />
           </td>
           <td class="px-2 py-1.5 text-right">
-            <input id="edit_tx_waterBill_${txId}" type="number" step="0.01" value="${waterBill}" oninput="updateEditTxRowTotal('${safeTxId}')"
+            <input id="edit_tx_waterBill_${escapeHtml(txId)}" type="number" step="0.01" value="${waterBill}" oninput="updateEditTxRowTotal('${safeTxId}')"
               class="w-20 text-xs border border-slate-300 rounded px-1.5 py-1 bg-white text-right font-mono text-sky-700" />
           </td>
-          <td id="edit_tx_total_${txId}" class="px-3 py-1.5 text-right font-mono font-bold text-slate-900">
+          <td id="edit_tx_total_${escapeHtml(txId)}" class="px-3 py-1.5 text-right font-mono font-bold text-slate-900">
             ${fmtMoney(total)}
           </td>
+          <td class="px-2 py-1.5 text-right">
+            <input id="edit_tx_balance_${escapeHtml(txId)}" type="number" step="0.01" value="${balance}"
+              class="w-24 text-xs border border-slate-300 rounded px-1.5 py-1 bg-white text-right font-mono text-amber-700" />
+          </td>
+          <td class="px-2 py-1.5 text-right">
+            <input id="edit_tx_over_${escapeHtml(txId)}" type="number" step="0.01" value="${over}"
+              class="w-24 text-xs border border-slate-300 rounded px-1.5 py-1 bg-white text-right font-mono text-emerald-700" />
+          </td>
           <td class="px-2 py-1.5">
-            <select id="edit_tx_status_${txId}" class="text-xs border border-slate-300 rounded px-1.5 py-1 bg-white">
+            <input id="edit_tx_modeOfPayment_${escapeHtml(txId)}" type="text" list="paymentModeOptions" value="${escapeHtml(modeOfPayment)}" placeholder="GCash / Cash / Bank"
+              class="w-28 text-xs border border-slate-300 rounded px-1.5 py-1 bg-white" />
+          </td>
+          <td class="px-2 py-1.5">
+            <input id="edit_tx_referenceNumber_${escapeHtml(txId)}" type="text" value="${escapeHtml(referenceNumber)}" placeholder="Ref #"
+              class="w-28 text-xs border border-slate-300 rounded px-1.5 py-1 bg-white font-mono" />
+          </td>
+          <td class="px-2 py-1.5">
+            <input id="edit_tx_officialReceipt_${escapeHtml(txId)}" type="text" value="${escapeHtml(officialReceipt)}" placeholder="OR #"
+              class="w-28 text-xs border border-slate-300 rounded px-1.5 py-1 bg-white font-mono" />
+          </td>
+          <td class="px-2 py-1.5">
+            <select id="edit_tx_status_${escapeHtml(txId)}" class="text-xs border border-slate-300 rounded px-1.5 py-1 bg-white">
               <option value="Paid" ${tx.status === 'Paid' ? 'selected' : ''}>Paid</option>
               <option value="Unpaid" ${tx.status === 'Unpaid' ? 'selected' : ''}>Unpaid</option>
               <option value="Partial" ${tx.status === 'Partial' ? 'selected' : ''}>Partial</option>
             </select>
           </td>
           <td class="px-2 py-1.5">
-            <input id="edit_tx_paidDate_${txId}" type="date" value="${toInputDate(tx.paidDate)}"
+            <input id="edit_tx_paidDate_${escapeHtml(txId)}" type="date" value="${toInputDate(tx.paidDate)}"
               class="w-32 text-xs border border-slate-300 rounded px-1.5 py-1 bg-white" />
           </td>
           <td class="px-2 py-1.5">
-            <input id="edit_tx_notes_${txId}" type="text" value="${String(tx.notes || '').replace(/"/g, '&quot;')}" placeholder="Notes"
+            <input id="edit_tx_notes_${escapeHtml(txId)}" type="text" value="${escapeHtml(tx.notes)}" placeholder="Notes"
               class="w-36 text-xs border border-slate-300 rounded px-1.5 py-1 bg-white" />
           </td>
           <td class="px-2 py-1.5 text-center whitespace-nowrap space-x-1">
@@ -604,19 +661,24 @@ function renderTenantTransactions(tenantId) {
 
     return `
       <tr class="hover:bg-slate-50">
-        <td class="px-3 py-2 font-semibold text-slate-800">${shortMonth || '-'}</td>
+        <td class="px-3 py-2 font-semibold text-slate-800">${escapeHtml(shortMonth) || '-'}</td>
         <td class="px-3 py-2 text-right font-mono">${fmtMoney(rent)}</td>
         <td class="px-3 py-2 text-right font-mono text-rose-600">${fmtMoney(penalties)}</td>
         <td class="px-3 py-2 text-right font-mono">${fmtMoney(addOns)}</td>
         <td class="px-3 py-2 text-right font-mono text-sky-700">${fmtMoney(waterBill)}</td>
         <td class="px-3 py-2 text-right font-mono font-bold text-slate-900">${fmtMoney(total)}</td>
+        <td class="px-3 py-2 text-right font-mono text-amber-700">${fmtMoney(balance)}</td>
+        <td class="px-3 py-2 text-right font-mono text-emerald-700">${fmtMoney(over)}</td>
+        <td class="px-3 py-2">${escapeHtml(modeOfPayment) || '-'}</td>
+        <td class="px-3 py-2 font-mono text-slate-700">${escapeHtml(referenceNumber) || '-'}</td>
+        <td class="px-3 py-2 font-mono text-slate-700">${escapeHtml(officialReceipt) || '-'}</td>
         <td class="px-3 py-2">
           <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold ${
             tx.status === 'Paid' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
-          }">${tx.status}</span>
+          }">${escapeHtml(tx.status)}</span>
         </td>
         <td class="px-3 py-2">${shortPaidDate || '-'}</td>
-        <td class="px-3 py-2 text-slate-500">${tx.notes || '-'}</td>
+        <td class="px-3 py-2 text-slate-500">${escapeHtml(tx.notes) || '-'}</td>
         <td class="px-3 py-2 text-center">
           <button onclick="startEditTransaction('${safeTxId}')" title="Edit Transaction"
             class="px-2 py-1 rounded bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 text-[11px] font-medium">
@@ -661,6 +723,8 @@ async function saveEditedTransaction(txId) {
   const penalties = Number(document.getElementById(`edit_tx_penalties_${id}`)?.value) || 0;
   const addOns = Number(document.getElementById(`edit_tx_addOns_${id}`)?.value) || 0;
   const waterBill = Number(document.getElementById(`edit_tx_waterBill_${id}`)?.value) || 0;
+  const balance = Number(document.getElementById(`edit_tx_balance_${id}`)?.value) || 0;
+  const over = Number(document.getElementById(`edit_tx_over_${id}`)?.value) || 0;
 
   const updatedPayload = {
     transactionId: id,
@@ -674,6 +738,11 @@ async function saveEditedTransaction(txId) {
     addOns,
     waterBill,
     total: rent + penalties + addOns + waterBill,
+    balance,
+    over,
+    modeOfPayment: (document.getElementById(`edit_tx_modeOfPayment_${id}`)?.value || '').trim(),
+    referenceNumber: (document.getElementById(`edit_tx_referenceNumber_${id}`)?.value || '').trim(),
+    officialReceipt: (document.getElementById(`edit_tx_officialReceipt_${id}`)?.value || '').trim(),
     status: document.getElementById(`edit_tx_status_${id}`)?.value || existingTx.status,
     paidDate: document.getElementById(`edit_tx_paidDate_${id}`)?.value || '',
     notes: (document.getElementById(`edit_tx_notes_${id}`)?.value || '').trim()
@@ -708,25 +777,32 @@ async function addTransactionRecord(e) {
   const submitBtn = e.target.querySelector('button[type="submit"]');
   submitBtn.disabled = true;
 
-  const rent = Number(document.getElementById('tx_rent').value) || 0;
-  const penalties = Number(document.getElementById('tx_penalties').value) || 0;
-  const addOns = Number(document.getElementById('tx_addOns').value) || 0;
-  const waterBill = Number(document.getElementById('tx_waterBill').value) || 0;
+  const rent = Number(document.getElementById('tx_rent')?.value) || 0;
+  const penalties = Number(document.getElementById('tx_penalties')?.value) || 0;
+  const addOns = Number(document.getElementById('tx_addOns')?.value) || 0;
+  const waterBill = Number(document.getElementById('tx_waterBill')?.value) || 0;
+  const balance = Number(document.getElementById('tx_balance')?.value) || 0;
+  const over = Number(document.getElementById('tx_over')?.value) || 0;
 
   const txPayload = {
     tenantId: cleanId,
     property: activeProperty,
     unit: tenant.unit,
     tenantName: tenant.name,
-    billingMonth: document.getElementById('tx_month').value,
+    billingMonth: document.getElementById('tx_month')?.value || '',
     rent,
     penalties,
     addOns,
     waterBill,
     total: rent + penalties + addOns + waterBill,
-    status: document.getElementById('tx_status').value,
-    paidDate: document.getElementById('tx_paidDate').value,
-    notes: document.getElementById('tx_notes').value.trim()
+    balance,
+    over,
+    modeOfPayment: (document.getElementById('tx_modeOfPayment')?.value || '').trim(),
+    referenceNumber: (document.getElementById('tx_referenceNumber')?.value || '').trim(),
+    officialReceipt: (document.getElementById('tx_officialReceipt')?.value || '').trim(),
+    status: document.getElementById('tx_status')?.value || 'Paid',
+    paidDate: document.getElementById('tx_paidDate')?.value || '',
+    notes: (document.getElementById('tx_notes')?.value || '').trim()
   };
 
   try {
@@ -742,10 +818,17 @@ async function addTransactionRecord(e) {
       state.transactions.unshift(txPayload);
     }
 
-    document.getElementById('tx_penalties').value = 0;
-    document.getElementById('tx_addOns').value = 0;
-    document.getElementById('tx_waterBill').value = 0;
-    document.getElementById('tx_notes').value = '';
+    ['tx_penalties', 'tx_addOns', 'tx_waterBill', 'tx_balance', 'tx_over'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.value = 0;
+    });
+    ['tx_month', 'tx_modeOfPayment', 'tx_referenceNumber', 'tx_officialReceipt', 'tx_paidDate', 'tx_notes'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.value = '';
+    });
+    const txStatusEl = document.getElementById('tx_status');
+    if (txStatusEl) txStatusEl.value = 'Paid';
+
     updateTxPreview();
     renderTenantTransactions(cleanId);
   } catch (err) {
