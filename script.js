@@ -2,6 +2,7 @@ const DEFAULT_APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyn87vT
 let APPS_SCRIPT_URL = localStorage.getItem('tenant_apps_script_url') || DEFAULT_APPS_SCRIPT_URL;
 let activeProperty = 'Property 1';
 let selectedTenantId = null;
+let editingContractId = null;
 let editingTxId = null;
 
 // Initial State (Populated automatically on load from your Google Sheet)
@@ -245,7 +246,7 @@ function renderTable() {
         <td class="px-3 py-2">${formatShortDate(t.renewalMovein, 'date') || '-'}</td>
         <td class="px-3 py-2">${formatShortDate(t.endOfContract, 'date') || '-'}</td>
         <td class="px-3 py-2">
-          <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold ${badgeClass}">${escapeHtml(formatShortDate(t.intent, 'date')) || 'Active'}</span>
+          <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold ${badgeClass}">${escapeHtml(t.intent) || 'Active'}</span>
         </td>
         <td class="px-3 py-2">${formatShortDate(t.date, 'date') || '-'}</td>
         <td class="px-3 py-2 text-center space-x-1">
@@ -282,6 +283,7 @@ function openTenantModal(tenantId = null, defaultTab = 'profile') {
 
   // 1. Always reset modal state & clear previous tenant's tables/badges first
   selectedTenantId = null;
+  editingContractId = null;
   editingTxId = null;
   document.getElementById('tenantForm').reset();
   document.getElementById('f_tenantId').value = '';
@@ -357,6 +359,7 @@ function openTenantModal(tenantId = null, defaultTab = 'profile') {
 
 function closeTenantModal() {
   selectedTenantId = null;
+  editingContractId = null;
   editingTxId = null;
   document.getElementById('tenantContractsBody').innerHTML = '';
   document.getElementById('tenantTransactionsBody').innerHTML = '';
@@ -443,7 +446,7 @@ async function saveTenantProfile(e) {
 }
 
 // ==========================================
-// CONTRACTS LIST LOGIC
+// CONTRACTS LIST LOGIC (INLINE EDITABLE)
 // ==========================================
 function renderTenantContracts(tenantId) {
   const cleanId = String(tenantId || '').trim();
@@ -451,7 +454,7 @@ function renderTenantContracts(tenantId) {
 
   if (!cleanId) {
     document.getElementById('contractCountBadge').textContent = '0';
-    tbody.innerHTML = '<tr><td colspan="6" class="px-3 py-6 text-center text-slate-400">Save tenant profile first to add contracts.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="7" class="px-3 py-6 text-center text-slate-400">Save tenant profile first to add contracts.</td></tr>';
     return;
   }
 
@@ -464,26 +467,152 @@ function renderTenantContracts(tenantId) {
   document.getElementById('contractCountBadge').textContent = list.length;
 
   if (list.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="6" class="px-3 py-6 text-center text-slate-400">No contracts recorded for this tenant yet.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="7" class="px-3 py-6 text-center text-slate-400">No contracts recorded for this tenant yet.</td></tr>';
     return;
   }
 
-  tbody.innerHTML = list.map(c => `
-    <tr>
-      <td class="px-3 py-2 font-mono text-slate-500">${escapeHtml(c.contractId)}</td>
-      <td class="px-3 py-2 font-semibold text-slate-800">${escapeHtml(c.contractLabel)}</td>
-      <td class="px-3 py-2">${formatShortDate(c.startDate, 'date')} → ${formatShortDate(c.endDate, 'date')}</td>
-      <td class="px-3 py-2 text-right font-mono">${fmtMoney(c.rate)}</td>
-      <td class="px-3 py-2">
-        <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold ${c.status === 'Active' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700'}">
-          ${escapeHtml(c.status)}
-        </span>
-      </td>
-      <td class="px-3 py-2 text-center">
-        ${c.fileUrl ? `<a href="${escapeHtml(c.fileUrl)}" target="_blank" class="text-blue-600 hover:underline"><i class="fa-solid fa-up-right-from-square"></i> View</a>` : '-'}
-      </td>
-    </tr>
-  `).join('');
+  tbody.innerHTML = list.map(c => {
+    const contractId = String(c.contractId || '').trim();
+    const safeContractId = contractId.replace(/'/g, "\\'");
+    const startVal = toInputDate(c.startDate);
+    const endVal = toInputDate(c.endDate);
+    const rateVal = Number(c.rate) || 0;
+    const statusVal = String(c.status || 'Active').trim();
+    const fileUrlVal = String(c.fileUrl || '').trim();
+
+    if (editingContractId === contractId) {
+      return `
+        <tr class="bg-emerald-50/70" data-edit-contract-id="${escapeHtml(contractId)}">
+          <td class="px-3 py-1.5 font-mono text-slate-500">${escapeHtml(contractId)}</td>
+          <td class="px-2 py-1.5">
+            <input id="edit_c_label_${escapeHtml(contractId)}" type="text" value="${escapeHtml(c.contractLabel)}" placeholder="Contract Label"
+              class="w-48 text-xs border border-slate-300 rounded px-2 py-1 bg-white font-semibold text-slate-800" />
+          </td>
+          <td class="px-2 py-1.5">
+            <div class="flex items-center gap-1.5">
+              <input id="edit_c_start_${escapeHtml(contractId)}" type="date" value="${startVal}"
+                class="w-32 text-xs border border-slate-300 rounded px-1.5 py-1 bg-white" />
+              <span class="text-slate-400">→</span>
+              <input id="edit_c_end_${escapeHtml(contractId)}" type="date" value="${endVal}"
+                class="w-32 text-xs border border-slate-300 rounded px-1.5 py-1 bg-white" />
+            </div>
+          </td>
+          <td class="px-2 py-1.5 text-right">
+            <input id="edit_c_rate_${escapeHtml(contractId)}" type="number" step="0.01" value="${rateVal}"
+              class="w-24 text-xs border border-slate-300 rounded px-1.5 py-1 bg-white text-right font-mono" />
+          </td>
+          <td class="px-2 py-1.5">
+            <select id="edit_c_status_${escapeHtml(contractId)}" class="text-xs border border-slate-300 rounded px-1.5 py-1 bg-white">
+              <option value="Active" ${statusVal === 'Active' ? 'selected' : ''}>Active</option>
+              <option value="Expired" ${statusVal === 'Expired' ? 'selected' : ''}>Expired</option>
+              <option value="Terminated" ${statusVal === 'Terminated' ? 'selected' : ''}>Terminated</option>
+            </select>
+          </td>
+          <td class="px-2 py-1.5">
+            <input id="edit_c_url_${escapeHtml(contractId)}" type="url" value="${escapeHtml(fileUrlVal)}" placeholder="https://drive.google.com/..."
+              class="w-44 text-xs border border-slate-300 rounded px-2 py-1 bg-white" />
+          </td>
+          <td class="px-2 py-1.5 text-center whitespace-nowrap space-x-1">
+            <button onclick="saveEditedContract('${safeContractId}')" title="Save Changes"
+              class="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold">
+              <i class="fa-solid fa-check"></i>
+            </button>
+            <button onclick="cancelEditContract()" title="Cancel"
+              class="px-2 py-1 rounded bg-slate-200 hover:bg-slate-300 text-slate-700 text-[11px] font-semibold">
+              <i class="fa-solid fa-xmark"></i>
+            </button>
+          </td>
+        </tr>
+      `;
+    }
+
+    const statusBadgeClass =
+      statusVal === 'Active'
+        ? 'bg-emerald-100 text-emerald-800'
+        : statusVal === 'Terminated'
+        ? 'bg-rose-100 text-rose-800'
+        : 'bg-slate-200 text-slate-700';
+
+    return `
+      <tr class="hover:bg-slate-50">
+        <td class="px-3 py-2 font-mono text-slate-500">${escapeHtml(contractId)}</td>
+        <td class="px-3 py-2 font-semibold text-slate-800">${escapeHtml(c.contractLabel)}</td>
+        <td class="px-3 py-2">${startVal || '-'} → ${endVal || '-'}</td>
+        <td class="px-3 py-2 text-right font-mono">${fmtMoney(rateVal)}</td>
+        <td class="px-3 py-2">
+          <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold ${statusBadgeClass}">
+            ${escapeHtml(statusVal)}
+          </span>
+        </td>
+        <td class="px-3 py-2 text-center">
+          ${fileUrlVal ? `<a href="${escapeHtml(fileUrlVal)}" target="_blank" class="text-blue-600 hover:underline"><i class="fa-solid fa-up-right-from-square"></i> View</a>` : '-'}
+        </td>
+        <td class="px-3 py-2 text-center">
+          <button onclick="startEditContract('${safeContractId}')" title="Edit Contract"
+            class="px-2 py-1 rounded bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 text-[11px] font-medium">
+            <i class="fa-solid fa-pen-to-square"></i> Edit
+          </button>
+        </td>
+      </tr>
+    `;
+  }).join('');
+}
+
+function startEditContract(contractId) {
+  editingContractId = String(contractId || '').trim();
+  renderTenantContracts(selectedTenantId);
+}
+
+function cancelEditContract() {
+  editingContractId = null;
+  renderTenantContracts(selectedTenantId);
+}
+
+async function saveEditedContract(contractId) {
+  const id = String(contractId || '').trim();
+  const cleanTenantId = String(selectedTenantId || '').trim();
+  const tenant = (state.properties[activeProperty] || []).find(t => String(t.tenantId || '').trim() === cleanTenantId);
+  const existingContract = (state.contracts || []).find(c => String(c.contractId || '').trim() === id);
+  if (!existingContract) return;
+
+  const label = (document.getElementById(`edit_c_label_${id}`)?.value || '').trim();
+  if (!label) {
+    alert('Contract Label is required.');
+    return;
+  }
+
+  const updatedPayload = {
+    contractId: id,
+    tenantId: cleanTenantId || existingContract.tenantId,
+    property: activeProperty,
+    unit: tenant ? tenant.unit : existingContract.unit,
+    tenantName: tenant ? tenant.name : existingContract.tenantName,
+    contractLabel: label,
+    startDate: document.getElementById(`edit_c_start_${id}`)?.value || '',
+    endDate: document.getElementById(`edit_c_end_${id}`)?.value || '',
+    rate: Number(document.getElementById(`edit_c_rate_${id}`)?.value) || 0,
+    fileUrl: (document.getElementById(`edit_c_url_${id}`)?.value || '').trim(),
+    status: document.getElementById(`edit_c_status_${id}`)?.value || 'Active'
+  };
+
+  try {
+    if (APPS_SCRIPT_URL) {
+      const res = await apiCall({ action: 'saveContract', contract: updatedPayload });
+      if (res && res.success) {
+        state = res.data;
+      } else {
+        throw new Error(res?.error || 'Failed to update contract.');
+      }
+    } else {
+      const idx = (state.contracts || []).findIndex(c => String(c.contractId || '').trim() === id);
+      if (idx >= 0) state.contracts[idx] = updatedPayload;
+    }
+
+    editingContractId = null;
+    renderTenantContracts(cleanTenantId);
+  } catch (err) {
+    alert(err.message);
+  }
 }
 
 async function addContractRecord(e) {
