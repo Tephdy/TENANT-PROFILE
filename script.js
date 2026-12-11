@@ -14,6 +14,8 @@ let state = {
   transactions: []
 };
 
+const CONTRACT_LABEL_OPTIONS = ['MONTHLY', 'TRIAL', 'EXTENDED TRIAL', 'LONG TERM'];
+
 const fmtMoney = (n) => '₱' + Number(n || 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 function formatShortDate(val, mode = 'date') {
@@ -74,7 +76,83 @@ function escapeHtml(val) {
     .replace(/'/g, '&#39;');
 }
 
+function setSelectWithFallback(selectEl, rawVal) {
+  if (!selectEl) return;
+  const val = String(rawVal || '').trim();
+  if (selectEl.tagName !== 'SELECT') {
+    selectEl.value = val;
+    return;
+  }
+  Array.from(selectEl.querySelectorAll('option[data-legacy="true"]')).forEach(opt => opt.remove());
+
+  if (val && !Array.from(selectEl.options).some(opt => opt.value === val)) {
+    const legacyOpt = document.createElement('option');
+    legacyOpt.value = val;
+    legacyOpt.textContent = val;
+    legacyOpt.dataset.legacy = 'true';
+    selectEl.appendChild(legacyOpt);
+  }
+  selectEl.value = val;
+}
+
+function buildContractLabelOptionsHtml(selectedVal) {
+  const current = String(selectedVal || '').trim();
+  const options = [...CONTRACT_LABEL_OPTIONS];
+  if (current && !options.includes(current)) {
+    options.unshift(current);
+  }
+  return options
+    .map(opt => `<option value="${escapeHtml(opt)}" ${opt === current ? 'selected' : ''}>${escapeHtml(opt)}</option>`)
+    .join('');
+}
+
+function getTenantKey(t, index = 0) {
+  const id = String(t?.tenantId || '').trim();
+  if (id) return id;
+  return `idx:${index}`;
+}
+
+function findTenantByKey(key) {
+  const cleanKey = String(key ?? '').trim();
+  if (!cleanKey) return null;
+  const tenants = state.properties[activeProperty] || [];
+  for (let i = 0; i < tenants.length; i++) {
+    const t = tenants[i];
+    const currentKey = getTenantKey(t, i);
+    if (String(t.tenantId || '').trim() === cleanKey || currentKey === cleanKey) {
+      return { tenant: t, key: currentKey };
+    }
+  }
+  return null;
+}
+
+function bindTableEvents() {
+  const tbody = document.getElementById('tenantTableBody');
+  if (tbody && tbody.dataset.bound !== 'true') {
+    tbody.dataset.bound = 'true';
+    tbody.addEventListener('click', (event) => {
+      const trigger = event.target.closest('[data-open-tenant]');
+      if (!trigger) return;
+      const key = trigger.getAttribute('data-tenant-key') || '';
+      const tab = trigger.getAttribute('data-tenant-tab') || 'profile';
+      openTenantModal(key, tab);
+    });
+  }
+
+  const tabsContainer = document.getElementById('propertyTabsContainer');
+  if (tabsContainer && tabsContainer.dataset.bound !== 'true') {
+    tabsContainer.dataset.bound = 'true';
+    tabsContainer.addEventListener('click', (event) => {
+      const btn = event.target.closest('[data-select-property]');
+      if (!btn) return;
+      const propName = btn.getAttribute('data-property-name');
+      if (propName) selectProperty(propName);
+    });
+  }
+}
+
 function initApp() {
+  bindTableEvents();
   updateConnectionBadge();
   if (APPS_SCRIPT_URL) {
     syncFromGoogle();
@@ -86,6 +164,7 @@ function initApp() {
 
 function updateConnectionBadge() {
   const badge = document.getElementById('connectionBadge');
+  if (!badge) return;
   if (APPS_SCRIPT_URL) {
     badge.className = 'text-xs px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30';
     badge.innerHTML = '<i class="fa-solid fa-circle-check mr-1"></i> Live Sheet Sync';
@@ -114,8 +193,10 @@ async function syncFromGoogle() {
     return;
   }
   const btn = document.getElementById('syncBtn');
-  btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i>Syncing...';
-  btn.disabled = true;
+  if (btn) {
+    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i>Syncing...';
+    btn.disabled = true;
+  }
 
   try {
     const res = await fetch(`${APPS_SCRIPT_URL}?action=init`);
@@ -136,8 +217,10 @@ async function syncFromGoogle() {
   } catch (err) {
     alert('Error syncing with Apps Script: ' + err.message);
   } finally {
-    btn.innerHTML = '<i class="fa-solid fa-rotate mr-1"></i>Refresh Data';
-    btn.disabled = false;
+    if (btn) {
+      btn.innerHTML = '<i class="fa-solid fa-rotate mr-1"></i>Refresh Data';
+      btn.disabled = false;
+    }
     renderPropertyTabs();
     renderTable();
   }
@@ -145,11 +228,12 @@ async function syncFromGoogle() {
 
 function renderPropertyTabs() {
   const container = document.getElementById('propertyTabsContainer');
+  if (!container) return;
   const propNames = Object.keys(state.properties);
   container.innerHTML = propNames.map(prop => {
     const isActive = prop === activeProperty;
     return `
-      <button onclick="selectProperty('${prop.replace(/'/g, "\\'")}')"
+      <button type="button" data-select-property="true" data-property-name="${escapeHtml(prop)}"
         class="px-4 py-1.5 text-xs font-semibold rounded-t-md border-t border-x transition ${
           isActive
             ? 'bg-white text-emerald-700 border-slate-300 shadow-xs'
@@ -195,19 +279,22 @@ async function addNewPropertyTab() {
 
 function renderTable() {
   const tbody = document.getElementById('tenantTableBody');
-  const search = document.getElementById('searchInput').value.toLowerCase();
-  const intentFilter = document.getElementById('intentFilter').value;
+  if (!tbody) return;
+  const search = (document.getElementById('searchInput')?.value || '').toLowerCase();
+  const intentFilter = document.getElementById('intentFilter')?.value || '';
   const tenants = state.properties[activeProperty] || [];
 
-  const filtered = tenants.filter(t => {
-    const matchesSearch =
-      String(t.unit || '').toLowerCase().includes(search) ||
-      String(t.name || '').toLowerCase().includes(search) ||
-      String(t.messengerName || '').toLowerCase().includes(search) ||
-      String(t.intent || '').toLowerCase().includes(search);
-    const matchesIntent = !intentFilter || t.intent === intentFilter;
-    return matchesSearch && matchesIntent;
-  });
+  const filtered = tenants
+    .map((t, index) => ({ tenant: t, key: getTenantKey(t, index) }))
+    .filter(({ tenant: t }) => {
+      const matchesSearch =
+        String(t.unit || '').toLowerCase().includes(search) ||
+        String(t.name || '').toLowerCase().includes(search) ||
+        String(t.messengerName || '').toLowerCase().includes(search) ||
+        String(t.intent || '').toLowerCase().includes(search);
+      const matchesIntent = !intentFilter || t.intent === intentFilter;
+      return matchesSearch && matchesIntent;
+    });
 
   if (filtered.length === 0) {
     tbody.innerHTML = `
@@ -220,7 +307,7 @@ function renderTable() {
     return;
   }
 
-  tbody.innerHTML = filtered.map(t => {
+  tbody.innerHTML = filtered.map(({ tenant: t, key }) => {
     const intentColors = {
       'Active': 'bg-emerald-100 text-emerald-800',
       'Renew': 'bg-blue-100 text-blue-800',
@@ -228,14 +315,14 @@ function renderTable() {
       'Pending': 'bg-amber-100 text-amber-800'
     };
     const badgeClass = intentColors[t.intent] || 'bg-slate-100 text-slate-700';
-    const safeTenantId = String(t.tenantId || '').replace(/'/g, "\\'");
+    const escapedKey = escapeHtml(key);
 
     return `
       <tr class="hover:bg-emerald-50/40 bg-white transition group">
         <td class="px-3 py-2 font-semibold text-slate-900 sticky-col-1">${escapeHtml(t.unit)}</td>
         <td class="px-3 py-2 font-medium text-emerald-700 hover:underline cursor-pointer sticky-col-2"
-            onclick="openTenantModal('${safeTenantId}', 'profile')">
-          ${escapeHtml(t.name)}
+            data-open-tenant="true" data-tenant-key="${escapedKey}" data-tenant-tab="profile">
+          <span class="sticky-col-2-inner">${escapeHtml(t.name)}</span>
         </td>
         <td class="px-3 py-2 min-w-[180px]">${escapeHtml(t.messengerName) || '-'}</td>
         <td class="px-3 py-2">${escapeHtml(t.contactNumber) || '-'}</td>
@@ -250,15 +337,15 @@ function renderTable() {
         </td>
         <td class="px-3 py-2">${formatShortDate(t.date, 'date') || '-'}</td>
         <td class="px-3 py-2 text-center space-x-1">
-          <button onclick="openTenantModal('${safeTenantId}', 'profile')" title="Edit Tenant Details"
+          <button type="button" data-open-tenant="true" data-tenant-key="${escapedKey}" data-tenant-tab="profile" title="Edit Tenant Details"
             class="px-2 py-1 rounded bg-amber-50 hover:bg-amber-100 text-amber-700 font-medium border border-amber-200">
             <i class="fa-solid fa-pen-to-square"></i>
           </button>
-          <button onclick="openTenantModal('${safeTenantId}', 'transactions')" title="Monthly Transactions"
+          <button type="button" data-open-tenant="true" data-tenant-key="${escapedKey}" data-tenant-tab="transactions" title="Monthly Transactions"
             class="px-2 py-1 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-medium border border-emerald-200">
             <i class="fa-solid fa-receipt mr-1"></i>Ledger
           </button>
-          <button onclick="openTenantModal('${safeTenantId}', 'contracts')" title="Contracts List"
+          <button type="button" data-open-tenant="true" data-tenant-key="${escapedKey}" data-tenant-tab="contracts" title="Contracts List"
             class="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium">
             <i class="fa-solid fa-file-contract"></i>
           </button>
@@ -277,8 +364,9 @@ function renderTable() {
 // ==========================================
 // MODAL & SUB-TABS LOGIC (STRICT TENANT SCOPING)
 // ==========================================
-function openTenantModal(tenantId = null, defaultTab = 'profile') {
+function openTenantModal(tenantKey = null, defaultTab = 'profile') {
   const modal = document.getElementById('tenantModal');
+  if (!modal) return;
   document.getElementById('modalPropertyBadge').textContent = activeProperty;
 
   // 1. Always reset modal state & clear previous tenant's tables/badges first
@@ -286,6 +374,7 @@ function openTenantModal(tenantId = null, defaultTab = 'profile') {
   editingContractId = null;
   editingTxId = null;
   document.getElementById('tenantForm').reset();
+  setSelectWithFallback(document.getElementById('f_contract'), '');
   document.getElementById('f_tenantId').value = '';
   document.getElementById('modalDriveLink').classList.add('hidden');
   document.getElementById('tenantContractsBody').innerHTML = '';
@@ -306,21 +395,20 @@ function openTenantModal(tenantId = null, defaultTab = 'profile') {
   const txStatusEl = document.getElementById('tx_status');
   if (txStatusEl) txStatusEl.value = 'Paid';
 
-  // 2. Strict lookup: require a non-empty tenantId within the active property
-  const cleanId = tenantId ? String(tenantId).trim() : '';
-  const tenant = cleanId
-    ? (state.properties[activeProperty] || []).find(t => String(t.tenantId || '').trim() === cleanId)
-    : null;
+  // 2. Strict lookup: resolve by unique key so rows without tenantId never collide
+  const matched = findTenantByKey(tenantKey);
+  const tenant = matched ? matched.tenant : null;
+  const resolvedId = String(tenant?.tenantId || '').trim();
 
   if (tenant) {
-    selectedTenantId = cleanId;
+    selectedTenantId = resolvedId || matched.key;
     document.getElementById('modalTitle').textContent = `${tenant.unit} — ${tenant.name}`;
-    document.getElementById('f_tenantId').value = cleanId;
+    document.getElementById('f_tenantId').value = resolvedId;
     document.getElementById('f_unit').value = tenant.unit || '';
     document.getElementById('f_name').value = tenant.name || '';
     document.getElementById('f_messengerName').value = tenant.messengerName || '';
     document.getElementById('f_contactNumber').value = tenant.contactNumber || '';
-    document.getElementById('f_contract').value = tenant.contract || '';
+    setSelectWithFallback(document.getElementById('f_contract'), tenant.contract || '');
     document.getElementById('f_rate').value = tenant.rate ?? '';
     document.getElementById('f_firstDepo').value = tenant.firstDepo ?? '';
     document.getElementById('f_secondDepo').value = tenant.secondDepo ?? '';
@@ -343,8 +431,8 @@ function openTenantModal(tenantId = null, defaultTab = 'profile') {
     // Show sub-tabs and render ONLY this tenant's contracts & transactions
     document.getElementById('tabBtn-contracts').classList.remove('hidden');
     document.getElementById('tabBtn-transactions').classList.remove('hidden');
-    renderTenantContracts(cleanId);
-    renderTenantTransactions(cleanId);
+    renderTenantContracts(resolvedId);
+    renderTenantTransactions(resolvedId);
   } else {
     // New Tenant Profile: hide contracts & transactions until tenant is saved
     document.getElementById('modalTitle').textContent = 'New Tenant Profile';
@@ -371,6 +459,7 @@ function closeTenantModal() {
 function switchModalTab(tab) {
   ['profile', 'contracts', 'transactions'].forEach(t => {
     const btn = document.getElementById(`tabBtn-${t}`);
+    if (!btn) return;
     if (t === tab) {
       btn.className = 'py-3 border-b-2 border-emerald-600 text-emerald-700';
     } else {
@@ -458,7 +547,6 @@ function renderTenantContracts(tenantId) {
     return;
   }
 
-  // Filter strictly by exact Tenant ID AND active Property
   const list = (state.contracts || []).filter(c =>
     String(c.tenantId || '').trim() === cleanId &&
     String(c.property || '').trim() === String(activeProperty).trim()
@@ -485,8 +573,10 @@ function renderTenantContracts(tenantId) {
         <tr class="bg-emerald-50/70" data-edit-contract-id="${escapeHtml(contractId)}">
           <td class="px-3 py-1.5 font-mono text-slate-500">${escapeHtml(contractId)}</td>
           <td class="px-2 py-1.5">
-            <input id="edit_c_label_${escapeHtml(contractId)}" type="text" value="${escapeHtml(c.contractLabel)}" placeholder="Contract Label"
-              class="w-48 text-xs border border-slate-300 rounded px-2 py-1 bg-white font-semibold text-slate-800" />
+            <select id="edit_c_label_${escapeHtml(contractId)}"
+              class="w-44 text-xs border border-slate-300 rounded px-2 py-1 bg-white font-semibold text-slate-800">
+              ${buildContractLabelOptionsHtml(c.contractLabel)}
+            </select>
           </td>
           <td class="px-2 py-1.5">
             <div class="flex items-center gap-1.5">
@@ -513,11 +603,11 @@ function renderTenantContracts(tenantId) {
               class="w-44 text-xs border border-slate-300 rounded px-2 py-1 bg-white" />
           </td>
           <td class="px-2 py-1.5 text-center whitespace-nowrap space-x-1">
-            <button onclick="saveEditedContract('${safeContractId}')" title="Save Changes"
+            <button type="button" onclick="saveEditedContract('${safeContractId}')" title="Save Changes"
               class="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold">
               <i class="fa-solid fa-check"></i>
             </button>
-            <button onclick="cancelEditContract()" title="Cancel"
+            <button type="button" onclick="cancelEditContract()" title="Cancel"
               class="px-2 py-1 rounded bg-slate-200 hover:bg-slate-300 text-slate-700 text-[11px] font-semibold">
               <i class="fa-solid fa-xmark"></i>
             </button>
@@ -548,7 +638,7 @@ function renderTenantContracts(tenantId) {
           ${fileUrlVal ? `<a href="${escapeHtml(fileUrlVal)}" target="_blank" class="text-blue-600 hover:underline"><i class="fa-solid fa-up-right-from-square"></i> View</a>` : '-'}
         </td>
         <td class="px-3 py-2 text-center">
-          <button onclick="startEditContract('${safeContractId}')" title="Edit Contract"
+          <button type="button" onclick="startEditContract('${safeContractId}')" title="Edit Contract"
             class="px-2 py-1 rounded bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 text-[11px] font-medium">
             <i class="fa-solid fa-pen-to-square"></i> Edit
           </button>
@@ -684,7 +774,6 @@ function renderTenantTransactions(tenantId) {
     return;
   }
 
-  // Filter strictly by exact Tenant ID AND active Property
   const list = (state.transactions || []).filter(tx =>
     String(tx.tenantId || '').trim() === cleanId &&
     String(tx.property || '').trim() === String(activeProperty).trim()
@@ -775,11 +864,11 @@ function renderTenantTransactions(tenantId) {
               class="w-36 text-xs border border-slate-300 rounded px-1.5 py-1 bg-white" />
           </td>
           <td class="px-2 py-1.5 text-center whitespace-nowrap space-x-1">
-            <button onclick="saveEditedTransaction('${safeTxId}')" title="Save Changes"
+            <button type="button" onclick="saveEditedTransaction('${safeTxId}')" title="Save Changes"
               class="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold">
               <i class="fa-solid fa-check"></i>
             </button>
-            <button onclick="cancelEditTransaction()" title="Cancel"
+            <button type="button" onclick="cancelEditTransaction()" title="Cancel"
               class="px-2 py-1 rounded bg-slate-200 hover:bg-slate-300 text-slate-700 text-[11px] font-semibold">
               <i class="fa-solid fa-xmark"></i>
             </button>
@@ -809,7 +898,7 @@ function renderTenantTransactions(tenantId) {
         <td class="px-3 py-2">${shortPaidDate || '-'}</td>
         <td class="px-3 py-2 text-slate-500">${escapeHtml(tx.notes) || '-'}</td>
         <td class="px-3 py-2 text-center">
-          <button onclick="startEditTransaction('${safeTxId}')" title="Edit Transaction"
+          <button type="button" onclick="startEditTransaction('${safeTxId}')" title="Edit Transaction"
             class="px-2 py-1 rounded bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 text-[11px] font-medium">
             <i class="fa-solid fa-pen-to-square"></i> Edit
           </button>
