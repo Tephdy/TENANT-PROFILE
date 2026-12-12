@@ -7,7 +7,7 @@
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
   <link rel="stylesheet" href="style.css" />
-  <link rel="icon" type="image/png" href="img/logo.png" /> 
+  <link rel="icon" type="image/png" href="img/logo.png" />
 </head>
 <body class="bg-slate-100 text-slate-800 font-sans h-screen flex flex-col overflow-hidden">
 
@@ -103,7 +103,7 @@
   <!-- ========================================================= -->
   <div id="tenantModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs hidden items-center justify-center z-50 p-4">
     <div class="bg-white rounded-xl shadow-2xl w-full max-w-[95vw] max-h-[95vh] flex flex-col overflow-hidden border border-slate-200">
-      
+
       <!-- Modal Header -->
       <div class="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
         <div>
@@ -138,7 +138,7 @@
 
       <!-- Modal Body -->
       <div class="p-6 overflow-y-auto flex-1">
-        
+
         <!-- TAB 1: TENANT DETAILS FORM -->
         <form id="tenantForm" onsubmit="saveTenantProfile(event)" class="space-y-4">
           <input type="hidden" id="f_tenantId" />
@@ -285,7 +285,7 @@
             </div>
 
             <!-- Row 1: Billing Month, Charges & Submit -->
-            <div class="grid grid-cols-2 sm:grid-cols-7 gap-3">
+            <div class="grid grid-cols-2 sm:grid-cols-8 gap-3">
               <div>
                 <label class="block text-[11px] font-semibold text-slate-600 mb-1">Billing Month *</label>
                 <input id="tx_month" required type="month" class="w-full text-xs border border-slate-300 rounded px-2.5 py-2 bg-white" />
@@ -309,6 +309,10 @@
               <div>
                 <label class="block text-[11px] font-semibold text-slate-600 mb-1">Water bill (₱)</label>
                 <input id="tx_waterBill" type="number" step="0.01" value="0" oninput="updateTxPreview()" class="w-full text-xs border border-slate-300 rounded px-2.5 py-2 bg-white" />
+              </div>
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-600 mb-1">Electric (₱)</label>
+                <input id="tx_electric" type="number" step="0.01" value="0" oninput="updateTxPreview()" class="w-full text-xs border border-slate-300 rounded px-2.5 py-2 bg-white" />
               </div>
               <div class="flex items-end">
                 <button type="submit" class="w-full py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded shadow-xs">
@@ -372,7 +376,7 @@
             </div>
           </form>
 
-          <!-- Transaction Ledger Table (15 columns aligned with Google Sheet) -->
+          <!-- Transaction Ledger Table -->
           <div class="overflow-x-auto border border-slate-200 rounded-lg">
             <table class="w-full text-xs text-left whitespace-nowrap">
               <thead class="bg-slate-100 text-slate-600 font-semibold border-b border-slate-200">
@@ -383,6 +387,7 @@
                   <th class="px-3 py-2 text-right">Penalties</th>
                   <th class="px-3 py-2 text-right">ADD ONS</th>
                   <th class="px-3 py-2 text-right">Water bill</th>
+                  <th class="px-3 py-2 text-right">Electric</th>
                   <th class="px-3 py-2 text-right font-bold text-slate-800">Total</th>
                   <th class="px-3 py-2 text-right text-amber-700">Balance</th>
                   <th class="px-3 py-2 text-right text-emerald-700">Over</th>

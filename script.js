@@ -1,4 +1,4 @@
-const DEFAULT_APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbx9_tdw55X7GhWbblDKMRwOsVjgBdjkU3ZRSCCKiFCFB5L45KaCVBQYCSxCrWhzs8vscg/exec';
+const DEFAULT_APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyKLEVzmeb04T0LlaQpEJhQm2IXaWaxEtLl-9d2mOpYnXAPx_-XsMHUcPJh_phG7E75Gw/exec';
 let APPS_SCRIPT_URL = localStorage.getItem('tenant_apps_script_url') || DEFAULT_APPS_SCRIPT_URL;
 let activeProperty = 'Property 1';
 let selectedTenantId = null;
@@ -321,8 +321,6 @@ function renderTable() {
     const badgeClass = intentColors[t.intent] || 'bg-slate-100 text-slate-700';
     const escapedKey = escapeHtml(key);
 
-    // Matches spreadsheet A:N mapping:
-    // Unit | Name | Messenger Name | Contact Number | Contract | Occupancy Support Fee | Rate | 1st Depo | 2nd Depo | Renewal/Movein | End of Contract | Intent | Date | Actions
     return `
       <tr class="hover:bg-emerald-50/40 bg-white transition group">
         <td class="px-3 py-2 font-semibold text-slate-900 whitespace-nowrap sticky-col-1">${escapeHtml(t.unit)}</td>
@@ -378,7 +376,6 @@ function openTenantModal(tenantKey = null, defaultTab = 'profile') {
   if (!modal) return;
   document.getElementById('modalPropertyBadge').textContent = activeProperty;
 
-  // 1. Always reset modal state & clear previous tenant's tables/badges first
   selectedTenantId = null;
   editingContractId = null;
   editingTxId = null;
@@ -392,8 +389,7 @@ function openTenantModal(tenantKey = null, defaultTab = 'profile') {
   document.getElementById('txCountBadge').textContent = '0';
   document.getElementById('txPreviewTotal').textContent = fmtMoney(0);
 
-  // Reset transaction billing form fields cleanly
-  ['tx_occupancyFee', 'tx_penalties', 'tx_addOns', 'tx_waterBill', 'tx_balance', 'tx_over'].forEach(id => {
+  ['tx_occupancyFee', 'tx_penalties', 'tx_addOns', 'tx_waterBill', 'tx_electric', 'tx_balance', 'tx_over'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.value = 0;
   });
@@ -404,7 +400,6 @@ function openTenantModal(tenantKey = null, defaultTab = 'profile') {
   const txStatusEl = document.getElementById('tx_status');
   if (txStatusEl) txStatusEl.value = 'Paid';
 
-  // 2. Strict lookup: resolve by unique key so rows without tenantId never collide
   const matched = findTenantByKey(tenantKey);
   const tenant = matched ? matched.tenant : null;
   const resolvedId = String(tenant?.tenantId || '').trim();
@@ -428,7 +423,6 @@ function openTenantModal(tenantKey = null, defaultTab = 'profile') {
     document.getElementById('f_intent').value = tenant.intent || 'Active';
     document.getElementById('f_date').value = toInputDate(tenant.date);
 
-    // Pre-fill default rent & occupancy support fee in transaction & contract forms for THIS tenant
     document.getElementById('tx_rent').value = tenant.rate || 0;
     const txOccEl = document.getElementById('tx_occupancyFee');
     if (txOccEl) txOccEl.value = tenant.occupancySupportFee || 0;
@@ -441,13 +435,11 @@ function openTenantModal(tenantKey = null, defaultTab = 'profile') {
       driveBtn.classList.remove('hidden');
     }
 
-    // Show sub-tabs and render ONLY this tenant's contracts & transactions
     document.getElementById('tabBtn-contracts').classList.remove('hidden');
     document.getElementById('tabBtn-transactions').classList.remove('hidden');
     renderTenantContracts(resolvedId);
     renderTenantTransactions(resolvedId);
   } else {
-    // New Tenant Profile: hide contracts & transactions until tenant is saved
     document.getElementById('modalTitle').textContent = 'New Tenant Profile';
     document.getElementById('tabBtn-contracts').classList.add('hidden');
     document.getElementById('tabBtn-transactions').classList.add('hidden');
@@ -773,9 +765,10 @@ function updateTxPreview() {
   const pen = Number(document.getElementById('tx_penalties')?.value) || 0;
   const add = Number(document.getElementById('tx_addOns')?.value) || 0;
   const water = Number(document.getElementById('tx_waterBill')?.value) || 0;
+  const electric = Number(document.getElementById('tx_electric')?.value) || 0;
   const totalEl = document.getElementById('txPreviewTotal');
   if (totalEl) {
-    totalEl.textContent = fmtMoney(rent + occFee + pen + add + water);
+    totalEl.textContent = fmtMoney(rent + occFee + pen + add + water + electric);
   }
 }
 
@@ -785,7 +778,7 @@ function renderTenantTransactions(tenantId) {
 
   if (!cleanId) {
     document.getElementById('txCountBadge').textContent = '0';
-    tbody.innerHTML = '<tr><td colspan="16" class="px-3 py-6 text-center text-slate-400">Save tenant profile first to record transactions.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="17" class="px-3 py-6 text-center text-slate-400">Save tenant profile first to record transactions.</td></tr>';
     return;
   }
 
@@ -797,7 +790,7 @@ function renderTenantTransactions(tenantId) {
   document.getElementById('txCountBadge').textContent = list.length;
 
   if (list.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="16" class="px-3 py-6 text-center text-slate-400">No monthly transactions recorded for this tenant yet.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="17" class="px-3 py-6 text-center text-slate-400">No monthly transactions recorded for this tenant yet.</td></tr>';
     return;
   }
 
@@ -813,12 +806,13 @@ function renderTenantTransactions(tenantId) {
     const penalties = Number(tx.penalties) || 0;
     const addOns = Number(tx.addOns) || 0;
     const waterBill = Number(tx.waterBill) || 0;
+    const electric = Number(tx.electric) || 0;
     const rawTotal = Number(tx.total) || 0;
-    const baseSum = rent + penalties + addOns + waterBill;
+    const baseSum = rent + penalties + addOns + waterBill + electric;
     const occupancyFee = tx.occupancyFee !== undefined && tx.occupancyFee !== null
       ? Number(tx.occupancyFee) || 0
       : (rawTotal > baseSum ? Number((rawTotal - baseSum).toFixed(2)) : defaultOccFee);
-    const total = rawTotal > 0 ? rawTotal : (rent + occupancyFee + penalties + addOns + waterBill);
+    const total = rawTotal > 0 ? rawTotal : (rent + occupancyFee + penalties + addOns + waterBill + electric);
     const balance = Number(tx.balance) || 0;
     const over = Number(tx.over) || 0;
     const modeOfPayment = String(tx.modeOfPayment || '').trim();
@@ -851,6 +845,10 @@ function renderTenantTransactions(tenantId) {
           <td class="px-2 py-1.5 text-right">
             <input id="edit_tx_waterBill_${escapeHtml(txId)}" type="number" step="0.01" value="${waterBill}" oninput="updateEditTxRowTotal('${safeTxId}')"
               class="w-20 text-xs border border-slate-300 rounded px-1.5 py-1 bg-white text-right font-mono text-sky-700" />
+          </td>
+          <td class="px-2 py-1.5 text-right">
+            <input id="edit_tx_electric_${escapeHtml(txId)}" type="number" step="0.01" value="${electric}" oninput="updateEditTxRowTotal('${safeTxId}')"
+              class="w-20 text-xs border border-slate-300 rounded px-1.5 py-1 bg-white text-right font-mono text-amber-700" />
           </td>
           <td id="edit_tx_total_${escapeHtml(txId)}" class="px-3 py-1.5 text-right font-mono font-bold text-slate-900">
             ${fmtMoney(total)}
@@ -912,6 +910,7 @@ function renderTenantTransactions(tenantId) {
         <td class="px-3 py-2 text-right font-mono text-rose-600">${fmtMoney(penalties)}</td>
         <td class="px-3 py-2 text-right font-mono">${fmtMoney(addOns)}</td>
         <td class="px-3 py-2 text-right font-mono text-sky-700">${fmtMoney(waterBill)}</td>
+        <td class="px-3 py-2 text-right font-mono text-amber-700">${fmtMoney(electric)}</td>
         <td class="px-3 py-2 text-right font-mono font-bold text-slate-900">${fmtMoney(total)}</td>
         <td class="px-3 py-2 text-right font-mono text-amber-700">${fmtMoney(balance)}</td>
         <td class="px-3 py-2 text-right font-mono text-emerald-700">${fmtMoney(over)}</td>
@@ -936,6 +935,16 @@ function renderTenantTransactions(tenantId) {
   }).join('');
 }
 
+function startEditTransaction(txId) {
+  editingTxId = String(txId || '').trim();
+  renderTenantTransactions(selectedTenantId);
+}
+
+function cancelEditTransaction() {
+  editingTxId = null;
+  renderTenantTransactions(selectedTenantId);
+}
+
 function updateEditTxRowTotal(txId) {
   const id = String(txId || '').trim();
   const rent = Number(document.getElementById(`edit_tx_rent_${id}`)?.value) || 0;
@@ -943,9 +952,10 @@ function updateEditTxRowTotal(txId) {
   const penalties = Number(document.getElementById(`edit_tx_penalties_${id}`)?.value) || 0;
   const addOns = Number(document.getElementById(`edit_tx_addOns_${id}`)?.value) || 0;
   const waterBill = Number(document.getElementById(`edit_tx_waterBill_${id}`)?.value) || 0;
+  const electric = Number(document.getElementById(`edit_tx_electric_${id}`)?.value) || 0;
   const totalEl = document.getElementById(`edit_tx_total_${id}`);
   if (totalEl) {
-    totalEl.textContent = fmtMoney(rent + occupancyFee + penalties + addOns + waterBill);
+    totalEl.textContent = fmtMoney(rent + occupancyFee + penalties + addOns + waterBill + electric);
   }
 }
 
@@ -961,6 +971,7 @@ async function saveEditedTransaction(txId) {
   const penalties = Number(document.getElementById(`edit_tx_penalties_${id}`)?.value) || 0;
   const addOns = Number(document.getElementById(`edit_tx_addOns_${id}`)?.value) || 0;
   const waterBill = Number(document.getElementById(`edit_tx_waterBill_${id}`)?.value) || 0;
+  const electric = Number(document.getElementById(`edit_tx_electric_${id}`)?.value) || 0;
   const balance = Number(document.getElementById(`edit_tx_balance_${id}`)?.value) || 0;
   const over = Number(document.getElementById(`edit_tx_over_${id}`)?.value) || 0;
 
@@ -976,7 +987,8 @@ async function saveEditedTransaction(txId) {
     penalties,
     addOns,
     waterBill,
-    total: rent + occupancyFee + penalties + addOns + waterBill,
+    electric,
+    total: rent + occupancyFee + penalties + addOns + waterBill + electric,
     balance,
     over,
     modeOfPayment: (document.getElementById(`edit_tx_modeOfPayment_${id}`)?.value || '').trim(),
@@ -1021,6 +1033,7 @@ async function addTransactionRecord(e) {
   const penalties = Number(document.getElementById('tx_penalties')?.value) || 0;
   const addOns = Number(document.getElementById('tx_addOns')?.value) || 0;
   const waterBill = Number(document.getElementById('tx_waterBill')?.value) || 0;
+  const electric = Number(document.getElementById('tx_electric')?.value) || 0;
   const balance = Number(document.getElementById('tx_balance')?.value) || 0;
   const over = Number(document.getElementById('tx_over')?.value) || 0;
 
@@ -1035,7 +1048,8 @@ async function addTransactionRecord(e) {
     penalties,
     addOns,
     waterBill,
-    total: rent + occupancyFee + penalties + addOns + waterBill,
+    electric,
+    total: rent + occupancyFee + penalties + addOns + waterBill + electric,
     balance,
     over,
     modeOfPayment: (document.getElementById('tx_modeOfPayment')?.value || '').trim(),
@@ -1059,7 +1073,7 @@ async function addTransactionRecord(e) {
       state.transactions.unshift(txPayload);
     }
 
-    ['tx_penalties', 'tx_addOns', 'tx_waterBill', 'tx_balance', 'tx_over'].forEach(id => {
+    ['tx_penalties', 'tx_addOns', 'tx_waterBill', 'tx_electric', 'tx_balance', 'tx_over'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.value = 0;
     });
